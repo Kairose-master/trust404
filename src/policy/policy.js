@@ -91,7 +91,7 @@ export function validateTrust(trust) {
     ]);
     check(
       policy.ruleVersion === 1 &&
-      policy.evaluatorVersion === 1 &&
+      (policy.evaluatorVersion === 1 || policy.evaluatorVersion === 2) &&
       typeof policy.institutionId === 'string' &&
       policy.decisionWindowSeconds === 90 &&
       policy.stateRule === 'RECEIPT_BLOCK_END',
@@ -258,7 +258,8 @@ export function evaluatePolicy(snapshot, request, policy) {
   }
 
   const postDebt = currentDebt + borrowAmount;
-  const ltvBps = (postDebt * 10000n) / collateral;
+  const scaledDebt = postDebt * 10000n;
+  const ltvBps = scaledDebt / collateral;
 
   const derived = {
     collateral: collateral.toString(),
@@ -269,7 +270,10 @@ export function evaluatePolicy(snapshot, request, policy) {
     maxLtvBps: Number(maxLtvBps)
   };
 
-  if (ltvBps > maxLtvBps) {
+  const exceedsLimit = policy.evaluatorVersion === 1
+    ? ltvBps > maxLtvBps
+    : scaledDebt > collateral * maxLtvBps;
+  if (exceedsLimit) {
     return {
       outcome: 'REJECTED',
       reason: 'LTV_EXCEEDED',
@@ -322,6 +326,21 @@ export function receiptRef(meta, index) {
     blockNumber: String(meta.blockNumber),
     blockHash: meta.blockHash
   };
+}
+
+async function readCreditSnapshot(reader, ref, subject, policy) {
+  check(typeof reader?.creditState === 'function', 'STATE_UNAVAILABLE');
+  const state = await reader.creditState(ref, subject, policy.creditStateAddress);
+  check(state?.collateral != null && state.debt != null, 'STATE_UNAVAILABLE');
+  return stateSnapshot({
+    chainId: policy.chainId,
+    blockNumber: ref.blockNumber,
+    blockHash: ref.blockHash,
+    targetContract: policy.creditStateAddress,
+    subject,
+    collateral: state.collateral,
+    debt: state.debt
+  });
 }
 
 /**
@@ -380,16 +399,8 @@ export async function makeDecision(request, ref, trust, reader, keyId, privateKe
   }
 
   if (policy.policyId === 'credit-ltv-v1') {
-    const rawState = await reader.creditState(ref, validatedRequest.subject, policy.creditStateAddress);
-    const snapshot = stateSnapshot({
-      chainId: policy.chainId,
-      blockNumber: ref.blockNumber,
-      blockHash: ref.blockHash,
-      targetContract: policy.creditStateAddress,
-      subject: validatedRequest.subject,
-      collateral: rawState.collateral,
-      debt: rawState.debt
-    });
+    check(policy.evaluatorVersion === 2, 'EVALUATOR_UPGRADE_REQUIRED');
+    const snapshot = await readCreditSnapshot(reader, ref, validatedRequest.subject, policy);
 
     const evaluation = evaluatePolicy(snapshot, validatedRequest, policy);
     const payload = {
@@ -505,19 +516,8 @@ export async function validateDecision(record, request, ref, snapshot, trust, re
     check(snapshot, 'DATA_UNAVAILABLE');
     check(hash('state-v3', snapshot) === decisionPayload.stateHash, 'STATE_HASH_MISMATCH');
 
-    if (reader && typeof reader.creditState === 'function') {
-      const rawState = await reader.creditState(ref, request.request.payload.subject, policy.creditStateAddress);
-      const expectedSnapshot = stateSnapshot({
-        chainId: policy.chainId,
-        blockNumber: ref.blockNumber,
-        blockHash: ref.blockHash,
-        targetContract: policy.creditStateAddress,
-        subject: request.request.payload.subject,
-        collateral: rawState.collateral,
-        debt: rawState.debt
-      });
-      check(canonical(snapshot) === canonical(expectedSnapshot), 'STATE_MISMATCH');
-    }
+    const expectedSnapshot = await readCreditSnapshot(reader, ref, request.request.payload.subject, policy);
+    check(canonical(snapshot) === canonical(expectedSnapshot), 'STATE_MISMATCH');
 
     const expectedEvaluation = evaluatePolicy(snapshot, request.request.payload, policy);
     check(

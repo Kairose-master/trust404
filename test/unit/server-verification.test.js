@@ -44,7 +44,7 @@ test('[TASK-10] HTTP 엔드포인트: GET /v3/requests/:id/verification 2계층 
     anchorAddress: env.recordAnchorAddress,
     policyId: 'credit-ltv-v1',
     ruleVersion: 1,
-    evaluatorVersion: 1,
+    evaluatorVersion: 2,
     institutionId: 'trust-lending',
     creditStateAddress: env.creditStateAddress,
     maxLtvBps: '7000',

@@ -10,7 +10,7 @@ function auditSummary(result){
  if(!result)return '미검증';
  const decisions=result.requestAudit?.decisions??[];
  const individual=decisions.length===1&&decisions[0].record==='VALID'&&decisions[0].policy==='MATCH'?'개별 서명·정책 일치':'개별 검증 확인 필요';
- const overall=result.auditOk===true?'전체 감사 통과':result.auditOk===false?'전체 감사 이상 있음':'전체 감사 미확인';
+ const overall=result.auditStatus==='PENDING'?'전체 감사 판정 대기':result.auditOk===true?'전체 감사 통과':result.auditOk===false?'전체 감사 이상 있음':'전체 감사 미확인';
  const finality=result.finality==='FINALIZED'?'체인 확정':result.finality==='PROVISIONAL'?'체인 확정 대기':'체인 확정 미확인';
  return `${individual} / ${overall} / ${finality}`;
 }

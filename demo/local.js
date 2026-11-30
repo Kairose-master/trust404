@@ -17,7 +17,7 @@ import { auditAll } from '../src/verifier/verify.js';
 import { addressShape, canonical, hash, sign, check } from '../src/common/crypto.js';
 import { requestRecord, scope } from '../src/policy/policy.js';
 import { buildTree } from '../src/common/merkle.js';
-import { auditFile, readUpload } from './audit-file.js';
+import { auditFile, publicProfiles, readUpload } from './audit-file.js';
 import { stopProcess, closeHttpServer } from '../scripts/local-process.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -158,7 +158,7 @@ export async function startDemo({ port = 4040, directory = join(root, '.local-de
       } finally { await closeServer(api); store.close(); }
     }
     const profiles = new Map([...records.values()].map(record => [record.trust.policyHash,
-      { trust: record.trust, rpcUrl, asOf: record.asOf.blockHash, label: `LOCAL / ${record.info.title}` }]));
+      { trust: record.trust, rpcUrl, asOf: record.asOf.blockHash ?? 'finalized', label: `LOCAL / ${record.info.title}` }]));
     const publisher = deploymentPublisher?.toLowerCase();
     check(!publisher || addressShape(publisher), 'INVALID_DEPLOYMENT_PUBLISHER');
     const deployment = publisher ? {
@@ -179,63 +179,76 @@ export async function startDemo({ port = 4040, directory = join(root, '.local-de
         profiles.set(trust.policyHash, { trust, rpcUrl: config.rpcUrl, asOf: config.asOf ?? 'finalized', label: config.label ?? trust.policy.logId });
       }
     }
-    const index = readFileSync(new URL('./index.html', import.meta.url));
-    const js = readFileSync(new URL('./ui.js', import.meta.url));
-    const deployHtml = readFileSync(new URL('./deploy.html', import.meta.url));
-    const deployJs = readFileSync(new URL('./deploy.js', import.meta.url));
-    server = httpServer(async (req, res) => {
-      const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'" };
-      try {
-        // Loopback binding plus Host/Origin checks keep this development surface local.
-        check(req.headers.host === `127.0.0.1:${server.address().port}`, 'LOCAL_HOST_REQUIRED');
-        check(!req.headers.origin || req.headers.origin === `http://${req.headers.host}`, 'LOCAL_ORIGIN_REQUIRED');
-        const path = new URL(req.url, 'http://localhost').pathname;
-        if (req.method === 'POST' && path === '/api/audit-file') {
-          check(req.headers['content-type']?.split(';')[0] === 'application/json', 'JSON_REQUIRED');
-          const result = await auditFile(await readUpload(req), profiles);
-          res.writeHead(200, { ...headers, 'content-type': 'application/json' }).end(canonical(result)); return;
-        }
-        if (req.method !== 'GET') { res.writeHead(405, headers).end(); return; }
-        if (['/', '/ui.js', '/operator/deploy', '/deploy.js'].includes(path)) {
-          res.writeHead(200, { ...headers, 'content-type': path.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8' }).end(({ '/': index, '/ui.js': js, '/operator/deploy': deployHtml, '/deploy.js': deployJs })[path]); return;
-        }
-        let result;
-        if (path === '/api/deployment') result = deployment ?? { status: 'NOT_CONFIGURED' };
-        else if (path === '/api/samples') result = [...records.values()].map(r => ({id:r.info.id,name:r.info.title}));
-        else if (path === '/api/profiles') result = [...profiles].map(([id, p]) => ({ id, label: p.label, institutionId: p.trust.policy.institutionId, policyId: p.trust.policy.policyId, chainId: p.trust.policy.chainId, anchorAddress: p.trust.policy.anchorAddress, cutoff: p.asOf ?? 'finalized' }));
-        else if (path.startsWith('/api/sample/')) {
-          const record = records.get(path.slice('/api/sample/'.length));
-          check(record, 'UNKNOWN_SAMPLE');
-          const batches = {}, blobs = {};
-          for (const id of record.info.decisionTransaction ? ['1', '2'] : ['1']) {
-            let batch; try { batch = record.auditArchive.batch(id); } catch { continue; }
-            batches[id] = batch;
-            for (const item of batch) if (item.decision?.payload.stateHash) {
-              const hash = item.decision.payload.stateHash;
-              try { blobs[hash] = record.auditArchive.blob(hash); } catch {}
-            }
-          }
-          result = { format: 'trust404-audit-v1', profileId: record.trust.policyHash, batches, blobs };
-          res.writeHead(200, { ...headers, 'content-type': 'application/json', 'content-disposition': `attachment; filename="audit-${record.info.id}.json"` }).end(canonical(result)); return;
-        }
-        else if (path === '/api/status') result = { environment: 'local-anvil', chainId: 31337, aomiConnected: false,
-          scenarios: [...records.values()].map(r => r.info) };
-        else {
-          const id = path.match(/^\/api\/audit\/([a-z]+)$/)?.[1], record = records.get(id);
-          if (!record) { res.writeHead(404, headers).end(); return; }
-          const auditor = new ChainReader(rpc, record.trust);
-          result = await auditAll(record.auditArchive, record.trust, await auditor.at(record.asOf.blockHash));
-        }
-        res.writeHead(200, { ...headers, 'content-type': 'application/json' }).end(canonical(result));
-      } catch (error) {
-        const code = /^[A-Z_]+$/.test(error.message) ? error.message : 'DEMO_UNAVAILABLE';
-        res.writeHead(code.startsWith('LOCAL_') ? 403 : 503, { ...headers, 'content-type': 'application/json' }).end(JSON.stringify({ error: code }));
-      }
-    });
+    server = createDemoHttpServer({ records, profiles, rpc, deployment });
     const webPort = await listen(server, port);
     return { url: `http://127.0.0.1:${webPort}`, runDirectory, rpcUrl, close };
   } catch (error) { await close(); throw error; }
+}
+
+// Callers supply the trusted demo session; serving an existing run must not create a new chain.
+export function createDemoHttpServer({ records, profiles, rpc, deployment = null }) {
+  const assets = new Map([
+    ['/', 'index.html'], ['/ui.js', 'ui.js'], ['/operator/deploy', 'deploy.html'], ['/deploy.js', 'deploy.js'],
+    ['/showcase', 'showcase.html'], ['/showcase.css', 'showcase.css'], ['/showcase.js', 'showcase.js'],
+    ['/PretendardVariable.woff2', 'PretendardVariable.woff2'], ['/Pretendard-LICENSE.txt', 'Pretendard-LICENSE.txt']
+  ].map(([path, name]) => {
+    const mime = name.endsWith('.woff2') ? 'font/woff2' : name.endsWith('.txt') ? 'text/plain' : name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/html';
+    return [path, { mime, body: readFileSync(new URL(`./${name}`, import.meta.url)) }];
+  }));
+  const server = httpServer(async (req, res) => {
+    const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'" };
+    try {
+      // Loopback binding plus Host/Origin checks keep this development surface local.
+      check(req.headers.host === `127.0.0.1:${server.address().port}`, 'LOCAL_HOST_REQUIRED');
+      check(!req.headers.origin || req.headers.origin === `http://${req.headers.host}`, 'LOCAL_ORIGIN_REQUIRED');
+      const path = new URL(req.url, 'http://localhost').pathname;
+      if (req.method === 'POST' && path === '/api/audit-file') {
+        check(req.headers['content-type']?.split(';')[0] === 'application/json', 'JSON_REQUIRED');
+        const result = await auditFile(await readUpload(req), profiles);
+        res.writeHead(200, { ...headers, 'content-type': 'application/json' }).end(canonical(result)); return;
+      }
+      if (req.method !== 'GET') { res.writeHead(405, headers).end(); return; }
+      const asset = assets.get(path);
+      if (asset) {
+        if (path === '/showcase') headers['content-security-policy'] = "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'";
+        res.writeHead(200, { ...headers, 'content-type': asset.mime.startsWith('font/') ? asset.mime : `${asset.mime}; charset=utf-8` }).end(asset.body);
+        return;
+      }
+      let result;
+      if (path === '/api/deployment') result = deployment ?? { status: 'NOT_CONFIGURED' };
+      else if (path === '/api/samples') result = [...records.values()].map(r => ({id:r.info.id,name:r.info.title}));
+      else if (path === '/api/profiles') result = publicProfiles(profiles);
+      else if (path.startsWith('/api/sample/')) {
+        const record = records.get(path.slice('/api/sample/'.length));
+        check(record, 'UNKNOWN_SAMPLE');
+        const batches = {}, blobs = {};
+        for (const id of record.info.decisionTransaction ? ['1', '2'] : ['1']) {
+          let batch; try { batch = record.auditArchive.batch(id); } catch { continue; }
+          batches[id] = batch;
+          for (const item of batch) if (item.decision?.payload.stateHash) {
+            const hash = item.decision.payload.stateHash;
+            try { blobs[hash] = record.auditArchive.blob(hash); } catch {}
+          }
+        }
+        result = { format: 'trust404-audit-v1', profileId: record.trust.policyHash, batches, blobs };
+        res.writeHead(200, { ...headers, 'content-type': 'application/json', 'content-disposition': `attachment; filename="audit-${record.info.id}.json"` }).end(canonical(result)); return;
+      }
+      else if (path === '/api/status') result = { environment: 'local-anvil', chainId: 31337, aomiConnected: false,
+        scenarios: [...records.values()].map(r => r.info) };
+      else {
+        const id = path.match(/^\/api\/audit\/([a-z]+)$/)?.[1], record = records.get(id);
+        if (!record) { res.writeHead(404, headers).end(); return; }
+        const auditor = new ChainReader(rpc, record.trust);
+        result = await auditAll(record.auditArchive, record.trust, await auditor.at(record.asOf.blockHash));
+      }
+      res.writeHead(200, { ...headers, 'content-type': 'application/json' }).end(canonical(result));
+    } catch (error) {
+      const code = /^[A-Z_]+$/.test(error.message) ? error.message : 'DEMO_UNAVAILABLE';
+      res.writeHead(code.startsWith('LOCAL_') ? 403 : 503, { ...headers, 'content-type': 'application/json' }).end(JSON.stringify({ error: code }));
+    }
+  });
+  return server;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

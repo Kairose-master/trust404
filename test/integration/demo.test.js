@@ -31,15 +31,27 @@ test('[로컬 시연] 실제 레코드 생성 및 5가지 시나리오(정상 �
     results[scenario.id] = await response.json(); assert.equal(results[scenario.id].asOf.blockHash, scenario.asOf.blockHash);
   }
   assert.equal(results.rejection.ok, true);
+  assert.equal(results.rejection.status, 'VERIFIED');
   assert.equal(results.rejection.requests[0].decisions[0].reason, 'RESERVE_FLOOR');
   assert(results.tamper.issues.some(i => i.code === 'TAMPERED_EXPORT'));
+  assert.equal(results.tamper.status, 'FINDING');
   assert.equal(results.unavailable.complete, false);
+  assert.equal(results.unavailable.status, 'INCONCLUSIVE');
   assert.equal(results.unavailable.requests[0].timing, 'UNKNOWN');
   assert.equal(results.missing.complete, true);
   assert.equal(results.missing.requests[0].timing, 'MISSING_AS_OF_H');
+  assert.equal(results.missing.status, 'FINDING');
   assert(results.wrong.issues.some(i => i.code === 'POLICY_MISMATCH'));
   const profiles = await (await fetch(`${demo.url}/api/profiles`)).json();
-  assert.equal(profiles.length, 5);
+  assert.deepEqual(profiles.map(p => p.id), status.scenarios.map(s => s.policyHash));
+  for (const scenario of status.scenarios) {
+    const profile = profiles.find(p => p.id === scenario.policyHash);
+    assert.deepEqual(Object.keys(profile).sort(), ['anchorAddress','chainId','cutoff','id','institutionId','label','policyId']);
+    assert.equal(profile.label, `LOCAL / ${scenario.title}`);
+    assert.equal(profile.cutoff, scenario.asOf.blockHash);
+    assert.equal(profile.chainId, '31337');
+    assert.equal(profile.anchorAddress, scenario.anchorAddress);
+  }
   const deployment = await (await fetch(`${demo.url}/api/deployment`)).json();
   assert.equal(deployment.chainId, 84532);
   assert.equal(deployment.publisher, '0xcffb0eed0e42876470af1451bc3d4e3f865bb987');
@@ -55,6 +67,7 @@ test('[로컬 시연] 실제 레코드 생성 및 5가지 시나리오(정상 �
     assert.deepEqual(audited.requests, results[scenario.id].requests);
     assert.deepEqual(audited.issues, results[scenario.id].issues);
     assert.equal(audited.complete, results[scenario.id].complete);
+    assert.equal(audited.status, results[scenario.id].status);
   }
   const file = await (await fetch(`${demo.url}/api/sample/rejection`)).json();
   const changed = structuredClone(file); changed.batches['2'][0].decision.payload.outcome = 'APPROVED';

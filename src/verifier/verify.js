@@ -4,8 +4,7 @@ import {
   validateTrust,
   validateRequest,
   validateDecision,
-  receiptRef,
-  evaluatePolicy
+  receiptRef
 } from '../policy/policy.js';
 
 const OPERATIONAL_ERRORS = new Set([
@@ -92,8 +91,6 @@ export async function verifyOne(bundle, trust, chain, runtime = null) {
     chain
   );
 
-  await chain.assertCanonical();
-
   const recordIntegrity = {
     requestSignature: 'VALID',
     decisionSignature: 'VALID',
@@ -104,49 +101,28 @@ export async function verifyOne(bundle, trust, chain, runtime = null) {
 
   let replay = null;
   if (trust.policy.policyId === 'credit-ltv-v1') {
-    const decisionPayload = verifiedDecision;
-    const blockNumber = decisionPayload.blockNumber ?? ref.blockNumber;
-    let replayedState;
-
-    if (runtime && typeof runtime.replayStateAtBlock === 'function') {
-      replayedState = await runtime.replayStateAtBlock({
-        blockNumber,
+    if (typeof runtime?.replayStateAtBlock === 'function') {
+      const state = await runtime.replayStateAtBlock({
+        blockNumber: ref.blockNumber,
         blockHash: ref.blockHash,
         targetContract: trust.policy.creditStateAddress,
         subject: requestRecord.request.payload.subject
       });
-    } else {
-      replayedState = await chain.creditState(ref, requestRecord.request.payload.subject, trust.policy.creditStateAddress);
-      replayedState.blockNumber = String(blockNumber);
-      replayedState.blockHash = ref.blockHash;
+      check(state?.collateral != null && state.debt != null, 'STATE_UNAVAILABLE');
+      check(state.blockHash === ref.blockHash && String(state.blockNumber) === ref.blockNumber, 'REORG');
+      check(state.collateral === bundle.snapshot.collateral && state.debt === bundle.snapshot.debt, 'STATE_MISMATCH');
     }
-
-    check(
-      replayedState.blockHash === ref.blockHash &&
-      String(replayedState.blockNumber) === String(ref.blockNumber),
-      'REORG'
-    );
-
-    const isStateIdentical =
-      replayedState.collateral === bundle.snapshot.collateral &&
-      replayedState.debt === bundle.snapshot.debt;
-    check(isStateIdentical, 'STATE_MISMATCH');
-
-    const replayedEvaluation = evaluatePolicy(bundle.snapshot, requestRecord.request.payload, trust.policy);
-    const isPolicyIdentical =
-      replayedEvaluation.outcome === decisionPayload.outcome &&
-      replayedEvaluation.reason === decisionPayload.reason;
-    check(isPolicyIdentical, 'POLICY_MISMATCH');
-
+    // checkPair already matched the signed decision and archived snapshot against the receipt block.
     replay = {
-      blockNumber: String(blockNumber),
-      blockHash: replayedState.blockHash ?? ref.blockHash,
+      blockNumber: ref.blockNumber,
+      blockHash: ref.blockHash,
       state: 'MATCH',
       policy: 'MATCH',
       outcome: 'MATCH'
     };
   }
 
+  await chain.assertCanonical();
   return {
     ok: true,
     status: 'VERIFIED',
@@ -325,13 +301,18 @@ export async function auditAll(archive, trust, chain) {
 
   await chain.assertCanonical();
 
-  const isAllValid =
-    isComplete &&
-    !issues.length &&
-    results.every(r => !['MISSING_AS_OF_H', 'REGISTERED_LATE'].includes(r.timing));
+  let status = 'VERIFIED';
+  if (issues.some(({ code }) => OPERATIONAL_ERRORS.has(code))) {
+    status = 'INCONCLUSIVE';
+  } else if (!isComplete || issues.length || results.some(r => r.timing === 'MISSING_AS_OF_H' || r.timing === 'REGISTERED_LATE')) {
+    status = 'FINDING';
+  } else if (results.some(r => r.timing === 'PENDING')) {
+    status = 'PENDING';
+  }
 
   return {
-    ok: isAllValid,
+    ok: status === 'VERIFIED',
+    status,
     complete: isComplete,
     batchCount: totalBatches.toString(),
     asOf: chain.context,

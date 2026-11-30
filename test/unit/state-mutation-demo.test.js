@@ -31,7 +31,7 @@ test('[TASK-06~09] 상태 변경 시연 및 2계층 검증: 담보/부채 변동
     anchorAddress: env.recordAnchorAddress,
     policyId: 'credit-ltv-v1',
     ruleVersion: 1,
-    evaluatorVersion: 1,
+    evaluatorVersion: 2,
     institutionId: 'trust-lending',
     creditStateAddress: env.creditStateAddress,
     maxLtvBps: '7000', // 70.00%

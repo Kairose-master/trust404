@@ -7,7 +7,7 @@
 ## 1. 아키텍처 설계 원칙 (Design Principles)
 
 1. **선(先)요청 앵커링 (Commitment-First)**:
-   판단(승인/거절)을 내리기 전에 사용자의 요청을 온체인 배치에 먼저 등록합니다. 이를 통해 기관이 불리한 요청을 사후에 은폐하거나 삭제(Censorship)하는 행위를 원천 차단합니다.
+   판단(승인/거절) 전에 요청을 온체인 배치에 등록합니다. 등록된 요청의 사후 누락·교체는 체인과 비교해 탐지할 수 있지만, 온체인 등록 전에 버려진 요청은 이 로그의 검증 범위 밖입니다.
 2. **2계층 독립 검증 (2-Layer Independent Verification)**:
    - **Layer 1 (기록 무결성)**: 서명과 머클 증명을 통해 원문 데이터가 블록체인에 등록된 루트와 일치하는지 확인.
    - **Layer 2 (결정론적 정책 재평가)**: 요청 당시 온체인 상태(N번 블록의 담보/부채/준비금)를 스냅샷으로 재현하여, 감사자가 동일한 정책 코드로 재평가(Replay)했을 때 기관의 판단 사유와 1 bit도 틀림없이 일치하는지 확인.
@@ -116,4 +116,5 @@ node src/cli.js verify <config.json> <evidence.json>
 node src/cli.js audit <config.json> <archive_directory>
 ```
 - **검증 항목**: 감사 기준 블록까지 체인에 기록된 모든 배치의 완전성, 누락, 위변조, SLA 지연 검사.
-- **출력**: `complete: true`, `issues: []`, `batchCount: N`, `finality: "FINALIZED"`
+- **출력**: `status: "VERIFIED"`, `ok: true`, `complete: true`, `issues: []`, `batchCount: N`, `finality: "FINALIZED"`.
+- 자료가 모두 있어도 기한 내 미판정 요청이 남으면 `status: "PENDING"`, `ok: false`로 출력하고 종료 코드 `1`을 반환합니다. 자료 완전성과 체인 확정 여부는 별도입니다.

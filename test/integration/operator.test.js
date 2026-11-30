@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn,execFile} from 'node:child_process';
+import {spawn,execFile,execFileSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {mkdtempSync,rmSync,readFileSync,cpSync,writeFileSync} from 'node:fs';
@@ -15,6 +15,57 @@ import {startAuditServer} from '../../demo/audit-server.js';
 import {Operator} from '../../src/operator/run.js';
 import {canonical} from '../../src/common/crypto.js';
 import {stopProcess} from '../../scripts/local-process.js';
+
+import {fixture} from '../unit/fixtures.js';
+
+const operatorScript=fileURLToPath(new URL('../../src/operator/run.js',import.meta.url));
+
+for(const otherAmount of ['50','60'])test(`동시 CLI와 Operator 요청: 최초 금액 50, 경쟁 금액 ${otherAmount}`,async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'trust404-request-'));
+ const f=fixture(),secrets={requester:{private:f.requester.privateKey.export({type:'pkcs8',format:'pem'})}};
+ f.trust.requesterKeys={requester:f.trust.requesterKeys.alice};
+ writeFileSync(join(dir,'trust.json'),JSON.stringify(f.trust));
+ writeFileSync(join(dir,'secrets.json'),JSON.stringify(secrets));
+ const op=new Operator(dir,{rpcUrl:'http://127.0.0.1:1',chain:foundry,token:f.trust.policy.token});
+ t.after(()=>{op.close();rmSync(dir,{recursive:true,force:true});});
+ op.open();
+ const options={env:{...process.env,OPERATOR_DIR:dir},encoding:'utf8',timeout:10000};
+ const args=(amount,id)=>[operatorScript,'request',amount,id];
+ const cli=async(amount,id)=>JSON.parse((await promisify(execFile)(process.execPath,args(amount,id),options)).stdout);
+
+ // Publish from another process after the Operator has missed the file, but before it signs.
+ let winner;
+ op.secrets={get requester(){
+   winner=JSON.parse(execFileSync(process.execPath,args('50','race'),options));
+   return secrets.requester;
+ }};
+ if(otherAmount==='50'){
+   const saved=op.request(otherAmount,'race');
+   assert.equal(saved.requestId,winner.requestId);
+ }else{
+   assert.throws(()=>op.request(otherAmount,'race'),/IDEMPOTENCY_CONFLICT/);
+ }
+ assert.equal(winner.queued,true);
+ const first=JSON.parse(readFileSync(join(dir,'request-race.json'),'utf8'));
+ assert.equal(first.requestId,winner.requestId);
+ assert.equal(first.request.payload.amountAtomic,'50');
+ assert.deepEqual(await cli('50','race'),{requestId:winner.requestId,duplicate:true});
+
+ // Both lock-free CLI producers must agree with the single record left on disk.
+ const amounts=['50',otherAmount];
+ const attempts=await Promise.allSettled(amounts.map(amount=>cli(amount,'two-cli')));
+ const stored=JSON.parse(readFileSync(join(dir,'request-two-cli.json'),'utf8'));
+ let created=0;
+ for(const [i,attempt] of attempts.entries()){
+   if(amounts[i]!==stored.request.payload.amountAtomic){
+     assert.equal(attempt.status,'rejected');assert.match(attempt.reason.stderr,/IDEMPOTENCY_CONFLICT/);
+   }else{
+     assert.equal(attempt.status,'fulfilled');assert.equal(attempt.value.requestId,stored.requestId);
+     if(attempt.value.queued)created++;else assert.equal(attempt.value.duplicate,true);
+   }
+ }
+ assert.equal(created,1);
+});
 
 test('[오퍼레이터 데몬] 복수 요청 처리, 상태 재생, 프로세스 재시작 시 중복 배치 없이 안정적 복구', {timeout:60000}, async t=>{
  const socket=createServer();socket.listen(0,'127.0.0.1');await once(socket,'listening');const port=socket.address().port;await new Promise(r=>socket.close(r));

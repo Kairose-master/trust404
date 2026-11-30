@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canonical, parseWire, sign } from '../../src/common/crypto.js';
-import { evaluate, validateRequest } from '../../src/policy/policy.js';
+import { evaluate, requestRecord, validateRequest } from '../../src/policy/policy.js';
 import { buildTree, verifyProof } from '../../src/common/merkle.js';
 import { auditAll, verifyOne, timing } from '../../src/verifier/verify.js';
 import { fixture, paired } from './fixtures.js';
@@ -49,6 +49,28 @@ test('유효하게 서명된 허위 결정과 상충하는 결정문 각각 분�
   assert.equal(all.ok, false);
   assert(all.issues.some(x => x.code === 'POLICY_MISMATCH'));
   assert(all.issues.some(x => x.code === 'CONFLICTING_DECISIONS'));
+});
+test('아직 기한 내인 미판정 요청은 감사 완료가 아니며 기한 초과를 가리지 않는다', async () => {
+  const f = await paired();
+  f.chain.batches.pop();
+  f.batches.pop();
+  f.chain.timestamp = 190;
+
+  const pending = await auditAll(f.archive, f.trust, f.chain);
+  assert.equal(pending.status, 'PENDING');
+  assert.equal(pending.ok, false);
+  assert.equal(pending.complete, true);
+  assert.deepEqual(pending.issues, []);
+  assert.deepEqual(pending.requests.map(r => [r.timing, r.decisions.length]), [['PENDING', 0]]);
+
+  const next = [requestRecord({ ...f.request.request.payload, createdAtMs: '2' }, 'alice', f.requester.privateKey)];
+  f.chain.timestamp++;
+  f.chain.add(next);
+  f.batches.push(next);
+  const missed = await auditAll(f.archive, f.trust, f.chain);
+  assert.equal(missed.status, 'FINDING');
+  assert.equal(missed.ok, false);
+  assert.deepEqual(missed.requests.map(r => r.timing), ['MISSING_AS_OF_H', 'PENDING']);
 });
 test('변조, 아카이브 유실, 결정 누락 시 각각 구분된 오류 결과 반환', async () => {
   const f = await paired();

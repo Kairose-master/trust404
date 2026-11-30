@@ -46,6 +46,11 @@ test('[웹 포털] 중단된 작업 우선 복구 및 허용된 공개 파일만
  t.after(async()=>{await app?.close();rmSync(directory,{recursive:true,force:true});});
  app=await startHostedServer({directory,accessCode:code,port:0,host:'127.0.0.1',runJob:async()=>({})});
  let c=await client(app);assert.equal((await c.call('/api/requests',{id:'request-0002',amount:'1'})).status,400);
+ assert.equal((await fetch(c.base+'/api/profiles')).status,401);
+ const example=new URL('../../examples/aomi-base-sepolia/',import.meta.url);
+ const {policy,policyHash}=JSON.parse(readFileSync(new URL('trust.json',example)));
+ const [{asOf}]=JSON.parse(readFileSync(new URL('profiles.json',example)));
+ assert.deepEqual(await (await c.call('/api/profiles')).json(),[{id:policyHash,institutionId:policy.institutionId,policyId:policy.policyId,chainId:policy.chainId,anchorAddress:policy.anchorAddress,cutoff:asOf}]);
  await app.close();app=null;
  const db=new DatabaseSync(join(directory,'jobs.sqlite'));db.prepare("INSERT INTO jobs(id,amount,state,created) VALUES ('request-0002','1','running',1)").run();db.close();
  const files=join(directory,'operator/exports/web-request-0002');mkdirSync(files,{recursive:true});writeFileSync(join(files,'audit.json'),'{"proof":"public"}');
@@ -90,6 +95,7 @@ test('[웹 포털] 저장 완료 상태와 감사 성공 및 체인 완결성(Fi
  runInNewContext(readFileSync(new URL('../../demo/portal/portal.js',import.meta.url),'utf8'),context);
  const result={auditOk:false,finality:'PROVISIONAL',requestAudit:{decisions:[{record:'VALID',policy:'MATCH'}]}};
  assert.equal(context.auditSummary(result),'개별 서명·정책 일치 / 전체 감사 이상 있음 / 체인 확정 대기');
+ assert.equal(context.auditSummary({...result,auditStatus:'PENDING'}),'개별 서명·정책 일치 / 전체 감사 판정 대기 / 체인 확정 대기');
  assert.equal(context.auditSummary(null),'미검증');
  result.requestAudit.decisions=[{error:'POLICY_MISMATCH'}];result.auditOk=true;result.finality='FINALIZED';
  assert.equal(context.auditSummary(result),'개별 검증 확인 필요 / 전체 감사 통과 / 체인 확정');

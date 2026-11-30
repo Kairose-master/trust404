@@ -3,8 +3,15 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
-import { auditFile, readUpload } from './audit-file.js';
+import { auditFile, publicProfiles, readUpload } from './audit-file.js';
 import { check } from '../src/common/crypto.js';
+
+const consoleFiles = new Map([
+  ['/', ['./index.html', 'text/html; charset=utf-8']],
+  ['/ui.js', ['./ui.js', 'text/javascript; charset=utf-8']],
+  ['/PretendardVariable.woff2', ['./PretendardVariable.woff2', 'font/woff2']],
+  ['/Pretendard-LICENSE.txt', ['./Pretendard-LICENSE.txt', 'text/plain; charset=utf-8']],
+]);
 
 export async function startAuditServer(profileFile, port = 4040) {
   const file = resolve(profileFile), profiles = new Map();
@@ -26,12 +33,13 @@ export async function startAuditServer(profileFile, port = 4040) {
         res.writeHead(200, {...headers, 'content-type': 'application/json'}).end(JSON.stringify(result)); return;
       }
       if (req.method !== 'GET') { res.writeHead(405, headers).end(); return; }
-      if (path === '/' || path === '/ui.js') {
-        res.writeHead(200, {...headers, 'content-type': path === '/' ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8'})
-          .end(readFileSync(new URL(path === '/' ? './index.html' : './ui.js', import.meta.url))); return;
+      const asset = consoleFiles.get(path);
+      if (asset) {
+        res.writeHead(200, {...headers, 'content-type': asset[1]})
+          .end(readFileSync(new URL(asset[0], import.meta.url))); return;
       }
       let result;
-      if (path === '/api/profiles') result = [...profiles].map(([id, {trust, asOf}]) => ({id, institutionId:trust.policy.institutionId, policyId:trust.policy.policyId, chainId:trust.policy.chainId, anchorAddress:trust.policy.anchorAddress, cutoff:asOf}));
+      if (path === '/api/profiles') result = publicProfiles(profiles);
       else if (path === '/api/samples') result = [];
       else { res.writeHead(404, headers).end(); return; }
       res.writeHead(200, {...headers, 'content-type':'application/json'}).end(JSON.stringify(result));

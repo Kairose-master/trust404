@@ -1,5 +1,5 @@
 import { auditView } from '../verifier/finality.js';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, openSync, closeSync, unlinkSync, readdirSync, linkSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,26 @@ import { jsonRpc } from '../common/rpc.js';
 import { hash, check, canonical } from '../common/crypto.js';
 import { scope, requestRecord } from '../policy/policy.js';
 import { auditAll } from '../verifier/verify.js';
+
+function createOrLoadRequest(directory,id,amount,trust,secrets){
+  const file=join(directory,`request-${id}.json`);
+  const load=()=>{
+    const record=JSON.parse(readFileSync(file,'utf8'));
+    check(record.request.payload.amountAtomic===amount,'IDEMPOTENCY_CONFLICT');
+    return {record,created:false};
+  };
+  try{return load();}catch(error){if(error.code!=='ENOENT')throw error;}
+  const p=trust.policy;
+  const record=requestRecord({...scope(p),requesterId:'requester',institutionId:p.institutionId,token:p.token,treasury:p.treasury,recipient:p.treasury,amountAtomic:amount,createdAtMs:String(Date.now()),policyHash:trust.policyHash},'requester',secrets.requester.private);
+  // Only complete, flushed records become visible to the request scanner.
+  const temp=`${file}.${process.pid}.${randomUUID()}.tmp`;
+  const fd=openSync(temp,'wx',0o600);
+  try{
+    try{writeFileSync(fd,JSON.stringify(record,null,2)+'\n',{flush:true});}finally{closeSync(fd);}
+    try{linkSync(temp,file);}catch(error){if(error.code!=='EEXIST')throw error;return load();}
+    return {record,created:true};
+  }finally{unlinkSync(temp);}
+}
 
 export class Operator {
   constructor(directory, config = { rpcUrl:'https://sepolia.base.org', chain:baseSepolia, token:'0x036cbd53842c5426634e7929541ec2318f3dcf7e' }) {
@@ -79,9 +99,7 @@ export class Operator {
   open(){this.trust=this.load('trust.json');this.archive=new Archive(join(this.dir,'archive'));this.store=new EvidenceStore(join(this.dir,'records.sqlite'),this.archive,this.trust);this.reader=new ChainReader(jsonRpc(this.config.rpcUrl),this.trust);}
   request(amount,id){
     check(/^[a-zA-Z0-9_-]{1,80}$/.test(id),'INVALID_IDEMPOTENCY_KEY');
-    const name=`request-${id}.json`;const p=this.trust.policy;let record;
-    if(this.has(name)){record=this.load(name);check(record.request.payload.amountAtomic===amount,'IDEMPOTENCY_CONFLICT');}
-    else{record=requestRecord({...scope(p),requesterId:'requester',institutionId:p.institutionId,token:p.token,treasury:p.treasury,recipient:p.treasury,amountAtomic:amount,createdAtMs:String(Date.now()),policyHash:this.trust.policyHash},'requester',this.secrets.requester.private);this.save(name,record);}
+    const {record}=createOrLoadRequest(this.dir,id,amount,this.trust,this.secrets);
     return this.store.submit(record);
   }
   async submit(amount,id){
@@ -99,7 +117,7 @@ export class Operator {
     })){
       const file=join(folder,name);writeFileSync(file+'.tmp',name==='evidence.json'?canonical(value):JSON.stringify(value,null,2)+'\n',{mode:0o600,flush:true});renameSync(file+'.tmp',file);
     }
-    return {request,status:'RECORDED',executionMode:this.executionMode??'direct-rpc',auditOk:audit.ok,finality:audit.finality,exportDirectory:folder,auditFile:join(folder,'audit.json'),profilesFile:join(folder,'profiles.json')};
+    return {request,status:'RECORDED',executionMode:this.executionMode??'direct-rpc',auditOk:audit.ok,auditStatus:audit.status,finality:audit.finality,exportDirectory:folder,auditFile:join(folder,'audit.json'),profilesFile:join(folder,'profiles.json')};
   }
   async register(){
     const chain=await this.reader.at('latest');const count=BigInt(await chain.count());
@@ -132,11 +150,10 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     // A separate producer can enqueue while the worker holds its single-writer lock.
     const dir=resolve(process.env.OPERATOR_DIR??'.local-demo/operator'),id=process.argv[4];
     check(/^[a-zA-Z0-9_-]{1,80}$/.test(id??''),'IDEMPOTENCY_KEY_REQUIRED');
-    const trust=JSON.parse(readFileSync(join(dir,'trust.json'))),secrets=JSON.parse(readFileSync(join(dir,'secrets.json'))),p=trust.policy,amount=process.argv[3];
+    const trust=JSON.parse(readFileSync(join(dir,'trust.json'))),secrets=JSON.parse(readFileSync(join(dir,'secrets.json'))),amount=process.argv[3];
     check(/^[1-9][0-9]*$/.test(amount??''),'INVALID_AMOUNT');
-    const file=join(dir,`request-${id}.json`);
-    if(existsSync(file)){const old=JSON.parse(readFileSync(file));check(old.request.payload.amountAtomic===amount,'IDEMPOTENCY_CONFLICT');console.log(JSON.stringify({requestId:old.requestId,duplicate:true}));}
-    else{const record=requestRecord({...scope(p),requesterId:'requester',institutionId:p.institutionId,token:p.token,treasury:p.treasury,recipient:p.treasury,amountAtomic:amount,createdAtMs:String(Date.now()),policyHash:trust.policyHash},'requester',secrets.requester.private);const temp=file+'.'+process.pid+'.tmp';writeFileSync(temp,JSON.stringify(record),{flag:'wx',mode:0o600,flush:true});try{linkSync(temp,file);}finally{unlinkSync(temp);}console.log(JSON.stringify({requestId:record.requestId,queued:true}));}
+    const {record,created}=createOrLoadRequest(dir,id,amount,trust,secrets);
+    console.log(JSON.stringify({requestId:record.requestId,...(created?{queued:true}:{duplicate:true})}));
     process.exit(0);
   }
   op=new Operator(process.env.OPERATOR_DIR??'.local-demo/operator');const identity=op.init();
@@ -149,7 +166,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
    else if(command==='tick')console.log(JSON.stringify(await op.cycle()));
    else if(command==='run'){
     let stop=false;process.once('SIGINT',()=>{stop=true;});process.once('SIGTERM',()=>{stop=true;});
-    while(!stop){try{const r=await op.cycle();console.log(JSON.stringify({ok:r.ok,requests:r.requests.length,finality:r.finality}));}catch{console.error('WORKER_RETRY_PENDING: inspect chain and local journal');}await new Promise(r=>setTimeout(r,3000));}
+    while(!stop){try{const r=await op.cycle();console.log(JSON.stringify({ok:r.ok,status:r.status,requests:r.requests.length,finality:r.finality}));}catch{console.error('WORKER_RETRY_PENDING: inspect chain and local journal');}await new Promise(r=>setTimeout(r,3000));}
    }else throw Error('UNKNOWN_COMMAND');
   }
  }catch(e){console.error(/^[A-Z_]+$/.test(e.message)?e.message:'OPERATOR_FAILED');process.exitCode=1;}finally{op?.close();}

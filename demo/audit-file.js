@@ -16,6 +16,19 @@ export async function readUpload(req) {
   canonical(value);
   return value;
 }
+
+export function publicProfiles(profiles) {
+  return Array.from(profiles, ([id, { trust: { policy }, asOf, label }]) => ({
+    id,
+    ...(label === undefined ? {} : { label }),
+    institutionId: policy.institutionId,
+    policyId: policy.policyId,
+    chainId: policy.chainId,
+    anchorAddress: policy.anchorAddress,
+    cutoff: asOf,
+  }));
+}
+
 export async function auditFile(input, profiles) {
   check(input?.format === 'trust404-audit-v1', 'INVALID_FILE_FORMAT');
   const profile = profiles.get(input.profileId);
