@@ -1,5 +1,7 @@
 import localnetReceipt from '../examples/localnet/receipt.json' with { type: 'json' };
 import localnetTrust from '../examples/localnet/trusted-profile.json' with { type: 'json' };
+import simulationReceipt from '../examples/localnet-simulation/receipt.json' with { type: 'json' };
+import simulationTrust from '../examples/localnet-simulation/trusted-profile.json' with { type: 'json' };
 import { parseEvidenceJSON } from '../core/json.mjs';
 import { paintIcons, paintSeal } from './art.js';
 import { SCENARIOS } from '../core/scenarios.mjs';
@@ -14,6 +16,24 @@ const dialog = byId('raw-dialog');
 let currentReceipt, selectedSource, importedReceipt, importedLabel;
 let revision = 0;
 let activeTrust = DEMO_TRUST;
+// Recorded samples are each bound to the auditor profile observed with them.
+const RECORDED = {
+  localnet: {
+    receipt: localnetReceipt,
+    trust: localnetTrust,
+    label: '로컬넷 실측 영수증',
+    option: '로컬넷 실측 영수증 · 관측 프로필',
+  },
+  simulation: {
+    receipt: simulationReceipt,
+    trust: simulationTrust,
+    label: '시뮬레이션 실패 영수증',
+    option: '로컬넷 시뮬레이션 실패 · 관측 프로필',
+  },
+};
+const recordedTrust = (profile) =>
+  Object.values(RECORDED).some((sample) => sample.trust === profile);
+const defaultTrust = () => RECORDED[selectedSource]?.trust || DEMO_TRUST;
 let profileReadVersion = 0;
 let profileVersion = 0;
 
@@ -46,8 +66,10 @@ function setState(state, title, note) {
 }
 function renderReceipt() {
   const info = receiptView(currentReceipt);
-  const sources = { import: '가져온 영수증', localnet: '로컬넷 실측 영수증' };
-  byId('source-label').textContent = sources[selectedSource] || '샘플 영수증';
+  byId('source-label').textContent =
+    selectedSource === 'import'
+      ? '가져온 영수증'
+      : RECORDED[selectedSource]?.label || '샘플 영수증';
   byId('amount').textContent = info.amount;
   byId('asset').textContent = info.asset;
   byId('amount-label').textContent = info.amountLabel || '요청 금액';
@@ -64,6 +86,8 @@ function renderReceipt() {
   byId('policy-card').hidden = !info.reason;
   byId('policy-code').textContent = info.reasonCode || '';
   byId('policy-description').textContent = info.reason || '';
+  byId('policy-attestation').textContent = info.attestation || '';
+  byId('policy-attestation').hidden = !info.attestation;
   byId('policy-chart').hidden = !info.comparison;
   if (info.comparison) {
     byId('request-bar').value = info.comparison.amountRatio;
@@ -120,21 +144,17 @@ function activate() {
   showFileMessage();
   selectedSource = selector.value;
   const choice = SCENARIOS.find((item) => item.id === selectedSource);
-  if (selectedSource === 'localnet') {
-    currentReceipt = localnetReceipt;
-    renderReceipt();
+  const recorded = RECORDED[selectedSource];
+  currentReceipt = recorded ? recorded.receipt : choice ? choice.receipt : importedReceipt;
+  renderReceipt();
+  // A recorded sample travels with its own observed checkpoints. Leaving it (for a synthetic
+  // scenario, another sample or an imported file) drops that profile; manual profiles stay.
+  if (recorded || (recordedTrust(activeTrust) && activeTrust !== defaultTrust())) {
     profileReadVersion++;
     trustMessage();
-    return setTrust(localnetTrust, '');
+    return setTrust(defaultTrust(), '');
   }
-  currentReceipt = choice ? choice.receipt : importedReceipt;
-  renderReceipt();
-  // The recorded example travels with its own observed checkpoints.
-  // Returning to a synthetic scenario restores its demo roots. Manual profiles stay selected.
-  if (choice && activeTrust === localnetTrust) {
-    profileReadVersion++;
-    return setTrust(DEMO_TRUST, '');
-  }
+  renderReset();
   return verify();
 }
 function renderTrust(filename) {
@@ -143,10 +163,13 @@ function renderTrust(filename) {
   let title = marker;
   let note = '로컬넷 영수증은 독립적으로 확보한 신뢰 프로필 JSON과 함께 검증하세요.';
   let anchor = '머클 경로를 데모에 저장한 체크포인트와 대조합니다. 현재 체인 확정 상태는 조회하지 않았습니다.';
-  if (activeTrust === localnetTrust) {
+  if (recordedTrust(activeTrust)) {
     environment = '로컬넷';
     marker = '로컬넷 · RPC 관측본';
-    title = '로컬넷에서 확보한 감사자 체크포인트';
+    title =
+      activeTrust === simulationTrust
+        ? '로컬넷 감사자 체크포인트 · 시뮬레이션 실패 샘플'
+        : '로컬넷 감사자 체크포인트 · 한도 초과 샘플';
     const [request, decision] = activeTrust.batches;
     note = '요청 슬롯 ' + request.slot + ' · 판단 슬롯 ' + decision.slot + '에서 기록된 배치를 사용합니다.';
     anchor = '로컬 검증자에서 finalized로 조회한 두 배치의 저장본을 사용합니다. 현재 체인 상태는 조회하지 않았습니다.';
@@ -163,7 +186,7 @@ function renderTrust(filename) {
   byId('trust-note').textContent = note;
   byId('anchor-note').textContent = anchor;
   byId('anchor-state').textContent = '체인 미조회';
-  byId('reset-trust').hidden = activeTrust === DEMO_TRUST;
+  renderReset();
   const identifiers = [
     ['제네시스 해시', activeTrust.context.genesisHash],
     ['프로그램 ID', activeTrust.context.programId],
@@ -176,6 +199,12 @@ function renderTrust(filename) {
     ...identifiers.flatMap(([label, value]) => [element('dt', label), element('dd', value)])
   );
 }
+function renderReset() {
+  byId('reset-trust').hidden = activeTrust === defaultTrust();
+  byId('reset-trust').textContent = RECORDED[selectedSource]
+    ? '관측 프로필로 복원'
+    : '데모 프로필로 복원';
+}
 function trustMessage(message = '') {
   byId('trust-message').textContent = message;
   byId('trust-message').hidden = !message;
@@ -186,7 +215,7 @@ async function setTrust(profile, filename) {
   renderTrust(filename);
   // Recheck the selected receipt and renew all scenario summaries against the same profile.
   verify();
-  const scenarioTrust = profile === localnetTrust ? DEMO_TRUST : profile;
+  const scenarioTrust = recordedTrust(profile) ? DEMO_TRUST : profile;
   const results = await Promise.allSettled(
     SCENARIOS.map((item) => verifyReceipt(item.receipt, scenarioTrust))
   );
@@ -223,17 +252,20 @@ byId('trust-file').addEventListener('change', async (event) => {
 byId('reset-trust').addEventListener('click', () => {
   profileReadVersion++;
   trustMessage();
-  return setTrust(DEMO_TRUST, '');
+  return setTrust(defaultTrust(), '');
 });
 selector.replaceChildren(...SCENARIOS.map((item) => option(item.id, item.label)));
 selector.addEventListener('change', activate);
-byId('load-localnet').addEventListener('click', () => {
-  if (!selector.querySelector('option[value="localnet"]')) {
-    selector.append(option('localnet', '로컬넷 실측 영수증 · 관측 프로필'));
+function loadRecorded(id) {
+  if (!selector.querySelector('option[value="' + id + '"]')) {
+    const imported = selector.querySelector('option[value="import"]');
+    selector.insertBefore(option(id, RECORDED[id].option), imported);
   }
-  selector.value = 'localnet';
+  selector.value = id;
   return activate();
-});
+}
+byId('load-localnet').addEventListener('click', () => loadRecorded('localnet'));
+byId('load-simulation').addEventListener('click', () => loadRecorded('simulation'));
 byId('next-scenario').addEventListener('click', () => {
   const index = SCENARIOS.findIndex((item) => item.id === selector.value);
   selector.value = SCENARIOS[(index + 1) % SCENARIOS.length].id;

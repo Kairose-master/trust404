@@ -33,7 +33,7 @@
       <div class="hero-copy">
         <div class="hero-eyebrow"><span class="signal" aria-hidden="true"></span>OFFLINE VERIFIER<span class="profile-marker" id="hero-profile">기본 데모 프로필</span></div>
         <div id="verdict" role="status" aria-live="polite" aria-atomic="true"><h2 id="verdict-title">영수증 준비 중</h2><p id="verdict-note">로컬 검증용 데이터를 읽고 있습니다.</p></div>
-        <div class="hero-actions"><button type="button" class="button primary" id="verify" disabled><canvas data-icon="verify"></canvas><span>다시 검증</span></button><button type="button" id="open-data" class="button ghost"><canvas data-icon="code"></canvas>영수증 JSON</button><button type="button" id="load-localnet" class="button ghost"><canvas data-icon="anchor"></canvas>로컬넷 실측 영수증</button></div>
+        <div class="hero-actions"><button type="button" class="button primary" id="verify" disabled><canvas data-icon="verify"></canvas><span>다시 검증</span></button><button type="button" id="open-data" class="button ghost"><canvas data-icon="code"></canvas>영수증 JSON</button><button type="button" id="load-localnet" class="button ghost"><canvas data-icon="anchor"></canvas>로컬넷 실측 영수증</button><button type="button" id="load-simulation" class="button ghost"><canvas data-icon="anchor"></canvas>시뮬레이션 실패 영수증</button></div>
       </div>
       <div class="hero-visual" aria-hidden="true"><canvas id="seal"></canvas></div>
     </section>
@@ -42,7 +42,7 @@
         <div class="panel-heading"><div class="heading-icon"><canvas data-icon="payment"></canvas></div><h2 id="payment-title">결제 요청</h2><span class="panel-meta" id="source-label">샘플 영수증</span></div>
         <div class="payment-main"><div><div class="field-label" id="amount-label">요청 금액</div><div class="amount"><strong id="amount">—</strong><span id="asset"></span></div></div><span id="payment-state" class="pill plain">—</span></div>
         <dl id="payment-fields" class="field-list"></dl>
-        <div class="policy-card" id="policy-card" hidden><div class="policy-heading"><canvas data-icon="rule"></canvas><h3>거절 근거</h3><span id="policy-code"></span></div><p id="policy-description"></p>
+        <div class="policy-card" id="policy-card" hidden><div class="policy-heading"><canvas data-icon="rule"></canvas><h3>거절 근거</h3><span id="policy-code"></span></div><p id="policy-description"></p><p id="policy-attestation" class="policy-attestation" hidden></p>
           <div class="policy-chart" id="policy-chart" hidden>
             <div><label for="request-bar">요청</label><progress id="request-bar" max="1000"></progress><span id="request-cell"></span></div>
             <div><label for="limit-bar">1회 한도</label><progress id="limit-bar" max="1000"></progress><span id="limit-cell"></span></div>
