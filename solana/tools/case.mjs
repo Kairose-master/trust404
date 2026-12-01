@@ -3,7 +3,7 @@ import { parseEvidenceJSON } from '../core/json.mjs';
 // All input/output is local. Publishing and independent finalized reads use chain/.
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { validRequest, validPolicy } from '../core/verifier.mjs';
+import { validRequest, validPolicy, validSimulation } from '../core/verifier.mjs';
 import {
   base58,
   canonical,
@@ -18,6 +18,7 @@ import {
   requestMessage,
   requestRecord,
   signedBytes,
+  SIMULATION_REASON,
   version,
 } from '../core/protocol.mjs';
 const load = async (f) => parseEvidenceJSON(await readFile(f, 'utf8'));
@@ -63,12 +64,6 @@ function makeRequest(config, request, agent, batchId) {
     'The signer must be in the configured agents'
   );
   requireValue(
-    request.asset === policy.asset &&
-      request.mint === policy.mint &&
-      request.decimals === policy.decimals,
-    'Asset configuration mismatch'
-  );
-  requireValue(
     /^[1-9][0-9]{0,19}$/.test(batchId) && BigInt(batchId) <= 18446744073709551615n,
     'Invalid request batchId'
   );
@@ -100,6 +95,25 @@ function checkObservation(batch, context) {
     'Malformed batch observation'
   );
 }
+// A finalized registry read pins the last anchored batch ID; the profile is complete
+// only if it lists every batch up to that ID.
+function registryLast(registry, context, batches) {
+  checkContext(registry, context);
+  requireValue(
+    /^[1-9][0-9]{0,19}$/.test(registry.lastBatchId) &&
+      BigInt(registry.lastBatchId) === BigInt(batches.length) &&
+      batches.every((b) => BigInt(b.batchId) <= BigInt(registry.lastBatchId)),
+    'Registry has batches this profile does not list; export them before auditing'
+  );
+  return registry.lastBatchId;
+}
+function checkContext(observation, context) {
+  requireValue(
+    canonical(observation.context) === canonical(context),
+    'Observation belongs to another cluster, program or publisher'
+  );
+  requireValue(observation.commitment === 'finalized', 'A finalized observation is required');
+}
 async function main([command, ...args]) {
   if (command === 'request' && args.length === 4) {
     const [cfg, request, key, batchId] = args;
@@ -110,8 +124,8 @@ async function main([command, ...args]) {
     r.requestSignature = agent.sign('request', requestMessage(r));
     return { receipt: r, batch: { batchId, count: 1, root: await leaf(requestRecord(r)) } };
   }
-  if (command === 'decide' && args.length === 5) {
-    const [cfg, draft, observed, key, decisionId] = args;
+  if (command === 'decide' && (args.length === 5 || args.length === 6)) {
+    const [cfg, draft, observed, key, decisionId, simulationFile] = args;
     const config = await load(cfg),
       r = (await load(draft)).receipt,
       batch = await load(observed),
@@ -129,12 +143,6 @@ async function main([command, ...args]) {
         canonical(config.policy) === canonical(r.policy) &&
         (await objectDigest(config.policy)) === r.decision.policyHash,
       'Request does not match local configuration'
-    );
-    requireValue(
-      r.request.asset === r.policy.asset &&
-        r.request.mint === r.policy.mint &&
-        r.request.decimals === r.policy.decimals,
-      'Asset mismatch'
     );
     const pub = createPublicKey({
       key: Buffer.concat([
@@ -159,16 +167,39 @@ async function main([command, ...args]) {
       requestLeaf === batch.root && batch.count === 1 && batch.batchId === r.proofs.request.batchId,
       'Finalized request observation differs from draft'
     );
-    const reasonCode = evaluate(r.request, r.policy);
+    let reasonCode = evaluate(r.request, r.policy);
+    let simulation;
+    if (reasonCode === 'APPROVED' && simulationFile) {
+      // Policy passes; refuse only if the pre-payment simulateTransaction run failed.
+      const sim = await load(simulationFile);
+      requireValue(
+        sim?.kind === 'payment-simulation' &&
+          sim.genesisHash === config.context.genesisHash &&
+          sim.requestLeaf === requestLeaf &&
+          typeof sim.slot === 'string' &&
+          /^(0|[1-9][0-9]{0,19})$/.test(sim.slot) &&
+          BigInt(sim.slot) <= 18446744073709551615n &&
+          BigInt(sim.slot) >= BigInt(batch.slot),
+        'Simulation observation does not match this request, cluster or request slot'
+      );
+      requireValue(typeof sim.ok === 'boolean', 'Malformed simulation observation: ok must be boolean');
+      if (!sim.ok) {
+        simulation = { slot: sim.slot, error: sim.error };
+        // Sign only what a verifier can accept (same check as validDecisionShape).
+        requireValue(validSimulation(simulation), 'Malformed simulation error');
+        reasonCode = SIMULATION_REASON;
+      }
+    }
     requireValue(
       reasonCode !== 'APPROVED',
-      'Policy permits this request; no refusal receipt can be issued'
+      'Policy and simulation permit this request; no refusal receipt can be issued'
     );
     Object.assign(r.decision, {
       requestLeaf,
       reasonCode,
       issuedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
       requestRef: { batchId: batch.batchId, slot: batch.slot, root: batch.root, index: 0 },
+      ...(simulation ? { simulation } : {}),
     });
     r.proofs.decision = { batchId: decisionId, index: 0, siblings: [] };
     r.signature = issuer.sign('decision', decisionMessage(r));
@@ -177,8 +208,8 @@ async function main([command, ...args]) {
       batch: { batchId: decisionId, count: 1, root: await leaf(decisionRecord(r)) },
     };
   }
-  if (command === 'profile' && args.length === 3) {
-    const [config, req, dec] = await Promise.all(args.map(load));
+  if (command === 'profile' && (args.length === 3 || args.length === 4)) {
+    const [config, req, dec, registry] = await Promise.all(args.map(load));
     requireValue(validPolicy(config.policy), 'Invalid trusted policy');
     for (const b of [req, dec]) checkObservation(b, config.context);
     requireValue(
@@ -192,11 +223,13 @@ async function main([command, ...args]) {
       agentKeys: config.agentKeys,
       policyHash: await objectDigest(config.policy),
       batches: [req, dec].map(({ batchId, slot, count, root }) => ({ batchId, slot, count, root })),
+      ...(config.maxDecisionSlots ? { maxDecisionSlots: config.maxDecisionSlots } : {}),
+      ...(registry ? { lastBatchId: registryLast(registry, config.context, [req, dec]) } : {}),
     };
   }
   if (command === 'receipt' && args.length === 1) return (await load(args[0])).receipt;
   throw new Error(
-    'Usage: case.mjs request CONFIG REQUEST AGENT_KEY NEXT_ID | decide CONFIG DRAFT REQUEST_OBSERVATION ISSUER_KEY NEXT_ID | profile CONFIG REQUEST_OBSERVATION DECISION_OBSERVATION | receipt DECISION_DRAFT'
+    'Usage: case.mjs request CONFIG REQUEST AGENT_KEY NEXT_ID | decide CONFIG DRAFT REQUEST_OBSERVATION ISSUER_KEY NEXT_ID [SIMULATION] | profile CONFIG REQUEST_OBSERVATION DECISION_OBSERVATION [REGISTRY_OBSERVATION] | receipt DECISION_DRAFT'
   );
 }
 try {

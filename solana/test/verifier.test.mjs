@@ -12,13 +12,13 @@ for (const [id, reason] of [
   ['merchant', 'MERCHANT_NOT_ALLOWED'],
 ]) {
   test(id + ' is reproducible offline', async () => {
-    const r = await verifyReceipt(sample(id));
+    const r = await verifyReceipt(sample(id), DEMO_TRUST);
     assert.ok(r.ok);
     assert.equal(r.reasonCode, reason);
   });
 }
 test('valid signatures and two valid anchors cannot make a false refusal pass', async () => {
-  const r = await verifyReceipt(sample('false-reason'));
+  const r = await verifyReceipt(sample('false-reason'), DEMO_TRUST);
   assert.deepEqual(
     r.checks.map((c) => c.ok),
     [true, true, true, true, true, false]
@@ -26,24 +26,35 @@ test('valid signatures and two valid anchors cannot make a false refusal pass', 
   assert.equal(r.reasonCode, 'APPROVED');
 });
 test('unsigned edit fails requester signature', async () =>
-  assert.equal(firstFail(await verifyReceipt(sample('tamper'))), 'agent'));
-test('replacing policy, issuer, cluster or changing token precision fails profile check', async () => {
+  assert.equal(firstFail(await verifyReceipt(sample('tamper'), DEMO_TRUST)), 'agent'));
+test('replacing policy, issuer or cluster fails profile check', async () => {
   for (const change of [
     (r) => (r.policy.perPaymentLimitMinor = '1'),
+    (r) => (r.policy.decimals = 5),
     (r) => (r.issuer = r.request.agentKey),
     (r) => (r.context.genesisHash = r.issuer),
-    (r) => (r.request.decimals = 5),
-    (r) => (r.request.mint = r.issuer),
   ]) {
     const r = sample('limit');
     change(r);
-    assert.equal(firstFail(await verifyReceipt(r)), 'profile');
+    assert.equal(firstFail(await verifyReceipt(r, DEMO_TRUST)), 'profile');
   }
+});
+test('editing the signed token precision or mint fails the agent signature', async () => {
+  for (const change of [(r) => (r.request.decimals = 5), (r) => (r.request.mint = r.issuer)]) {
+    const r = sample('limit');
+    change(r);
+    assert.equal(firstFail(await verifyReceipt(r, DEMO_TRUST)), 'agent');
+  }
+});
+test('verification requires an explicitly supplied trust profile', async () => {
+  const r = await verifyReceipt(sample('limit'));
+  assert.equal(r.ok, false);
+  assert.equal(firstFail(r), 'profile');
 });
 test('receipt cannot supply its own trusted roots', async () => {
   const r = sample('limit');
   r.batches = DEMO_TRUST.batches;
-  assert.equal(firstFail(await verifyReceipt(r)), 'profile');
+  assert.equal(firstFail(await verifyReceipt(r, DEMO_TRUST)), 'profile');
 });
 test('edited request proof, decision proof and decision linkage each fail independently', async () => {
   for (const [stage, change] of [
@@ -54,7 +65,7 @@ test('edited request proof, decision proof and decision linkage each fail indepe
   ]) {
     const r = sample('limit');
     change(r);
-    assert.equal(firstFail(await verifyReceipt(r)), stage);
+    assert.equal(firstFail(await verifyReceipt(r, DEMO_TRUST)), stage);
   }
 });
 test('same or earlier decision slot fails anti-backdating check', async () => {
@@ -81,7 +92,7 @@ test('unknown fields, untyped integers and invalid decimal quantities fail close
   ]) {
     const r = sample('limit');
     change(r);
-    assert.equal(firstFail(await verifyReceipt(r)), 'profile');
+    assert.equal(firstFail(await verifyReceipt(r, DEMO_TRUST)), 'profile');
   }
 });
 test('strict amount boundary and deterministic precedence for simultaneous refusals', () => {

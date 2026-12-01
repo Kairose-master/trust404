@@ -47,89 +47,156 @@ async function main([programId, outputRoot = 'localnet-output']) {
   ]);
   if (!account.value?.executable)
     throw new Error('Deploy the program to the local validator first');
-  const [agent, issuer] = [keypair(), keypair()];
-  const args = ['--rpc', endpoint, '--program', programId];
-  const temp = await mkdtemp(join(tmpdir(), 'trust404-keys-'));
+  const program = run('chain/cli.mjs', ['program', '--rpc', endpoint, '--program', programId]);
+  console.log('Program loader ' + program.loader + ', immutable: ' + program.immutable);
   await mkdir(outputRoot, { recursive: true });
   const out = await mkdtemp(join(resolve(outputRoot), 'case-'));
   const save = async (path, value) => {
     await writeFile(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
     return path;
   };
-  try {
-    const signer = await save(join(temp, 'publisher.json'), issuer.bytes);
-    const requester = await save(join(temp, 'agent.json'), agent.bytes);
-    const recipient = base58(randomBytes(32)),
-      mint = base58(randomBytes(32));
-    const config = {
-      context: { genesisHash, programId, publisher: issuer.address },
-      issuer: issuer.address,
-      agentKeys: [agent.address],
-      policy: {
-        id: 'agent-payments-v1',
-        asset: 'TEST',
-        mint,
-        decimals: 6,
-        perPaymentLimitMinor: '100000000',
-        allowedRecipients: [recipient],
-      },
-    };
-    const cfg = await save(join(out, 'config.json'), config);
-    const request = await save(join(out, 'request.json'), {
-      id: 'PAY-LOCAL-1',
-      agent: 'Local agent',
-      agentKey: agent.address,
-      merchant: 'Compute supplier',
-      recipient,
-      amountMinor: '185000000',
-      asset: 'TEST',
-      mint,
-      decimals: 6,
-    });
-    await rpc('requestAirdrop', [issuer.address, 1000000000]);
+  async function fund(address) {
+    await rpc('requestAirdrop', [address, 1000000000]);
     const until = Date.now() + 90000;
-    while (
-      (await rpc('getBalance', [issuer.address, { commitment: 'finalized' }])).value < 1000000000
-    ) {
+    while ((await rpc('getBalance', [address, { commitment: 'finalized' }])).value < 1000000000) {
       if (Date.now() > until) throw new Error('Local faucet did not finalize in time');
       await delay(500);
     }
-    run('chain/cli.mjs', ['init', ...args, '--keypair', signer], false);
-    const publish = ({ batchId, count, root }) =>
-      run(
-        'chain/cli.mjs',
-        [
-          'publish',
-          ...args,
-          '--keypair',
-          signer,
-          '--batch-id',
-          batchId,
-          '--count',
-          String(count),
-          '--root',
-          root,
-        ],
-        false
-      );
-    const read = (id) =>
-      run('chain/cli.mjs', ['read', ...args, '--publisher', issuer.address, '--batch-id', id]);
-    const draft = run('tools/case.mjs', ['request', cfg, request, requester, '1']);
-    const draftFile = await save(join(out, 'request-draft.json'), draft);
-    publish(draft.batch);
-    const observed = await save(join(out, 'request-observation.json'), read('1'));
-    const decision = run('tools/case.mjs', ['decide', cfg, draftFile, observed, signer, '2']);
-    publish(decision.batch);
-    const confirmed = await save(join(out, 'decision-observation.json'), read('2'));
-    const profile = run('tools/case.mjs', ['profile', cfg, observed, confirmed]);
-    await save(join(out, 'trusted-profile.json'), profile);
-    await save(join(out, 'receipt.json'), decision.receipt);
-    const verdict = await verifyReceipt(decision.receipt, profile);
-    if (!verdict.ok) throw new Error(JSON.stringify(verdict.checks));
-    console.log('Verified ' + verdict.reasonCode + ' with two finalized localnet anchors.\n' + out);
-  } finally {
-    await rm(temp, { recursive: true, force: true });
   }
+  // Case A: the policy refuses (amount above the per-payment limit).
+  // Case B: the policy allows it, but simulateTransaction of the real SPL transfer fails
+  // because the agent's token account holds less than the amount.
+  async function runCase(name, makeRequest) {
+    const [agent, issuer] = [keypair(), keypair()];
+    const args = ['--rpc', endpoint, '--program', programId];
+    const temp = await mkdtemp(join(tmpdir(), 'trust404-keys-'));
+    const dir = join(out, name);
+    await mkdir(dir);
+    try {
+      const signer = await save(join(temp, 'publisher.json'), issuer.bytes);
+      const requester = await save(join(temp, 'agent.json'), agent.bytes);
+      await fund(issuer.address);
+      const recipient = base58(randomBytes(32));
+      const { request, mint, simulate } = makeRequest({ agent, signer, recipient });
+      const config = {
+        context: { genesisHash, programId, publisher: issuer.address },
+        issuer: issuer.address,
+        agentKeys: [agent.address],
+        policy: {
+          id: 'agent-payments-v1',
+          asset: 'TEST',
+          mint,
+          decimals: 6,
+          perPaymentLimitMinor: '100000000',
+          allowedRecipients: [recipient],
+        },
+      };
+      const cfg = await save(join(dir, 'config.json'), config);
+      const requestFile = await save(join(dir, 'request.json'), request);
+      run('chain/cli.mjs', ['init', ...args, '--keypair', signer], false);
+      const publish = ({ batchId, count, root }) =>
+        run(
+          'chain/cli.mjs',
+          [
+            'publish',
+            ...args,
+            '--keypair',
+            signer,
+            '--batch-id',
+            batchId,
+            '--count',
+            String(count),
+            '--root',
+            root,
+          ],
+          false,
+        );
+      const read = (id) =>
+        run('chain/cli.mjs', ['read', ...args, '--publisher', issuer.address, '--batch-id', id]);
+      const draft = run('tools/case.mjs', ['request', cfg, requestFile, requester, '1']);
+      const draftFile = await save(join(dir, 'request-draft.json'), draft);
+      publish(draft.batch);
+      const observed = await save(join(dir, 'request-observation.json'), read('1'));
+      const decideArgs = [cfg, draftFile, observed, signer, '2'];
+      if (simulate) {
+        const sim = run('chain/cli.mjs', [
+          'simulate',
+          '--rpc',
+          endpoint,
+          '--draft',
+          draftFile,
+          '--fee-payer',
+          issuer.address,
+        ]);
+        decideArgs.push(await save(join(dir, 'simulation.json'), sim));
+        console.log(
+          name + ': simulateTransaction at slot ' + sim.slot + ' -> ' + (sim.error || 'ok'),
+        );
+      }
+      const decision = run('tools/case.mjs', ['decide', ...decideArgs]);
+      publish(decision.batch);
+      const confirmed = await save(join(dir, 'decision-observation.json'), read('2'));
+      const registry = await save(
+        join(dir, 'registry-observation.json'),
+        run('chain/cli.mjs', ['registry', ...args, '--publisher', issuer.address]),
+      );
+      const profile = run('tools/case.mjs', ['profile', cfg, observed, confirmed, registry]);
+      await save(join(dir, 'trusted-profile.json'), profile);
+      await save(join(dir, 'receipt.json'), decision.receipt);
+      const verdict = await verifyReceipt(decision.receipt, profile);
+      if (!verdict.ok) throw new Error(JSON.stringify(verdict.checks));
+      console.log(
+        name +
+          ': verified ' +
+          verdict.reasonCode +
+          ' (' +
+          verdict.evidence +
+          ') with two finalized anchors, lastBatchId ' +
+          profile.lastBatchId,
+      );
+      return verdict.reasonCode;
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }
+  const request = (agent, recipient, mint, amountMinor, id) => ({
+    id,
+    agent: 'Local agent',
+    agentKey: agent.address,
+    merchant: 'Compute supplier',
+    recipient,
+    amountMinor,
+    asset: 'TEST',
+    mint,
+    decimals: 6,
+  });
+  const a = await runCase('policy-limit', ({ agent, recipient }) => {
+    const mint = base58(randomBytes(32));
+    return { mint, request: request(agent, recipient, mint, '185000000', 'PAY-LOCAL-1') };
+  });
+  const b = await runCase('simulation-insufficient-funds', ({ agent, signer, recipient }) => {
+    // 50 TEST in the agent's token account; the request asks for 80 TEST (under the limit).
+    const token = run('chain/cli.mjs', [
+      'test-token',
+      '--rpc',
+      endpoint,
+      '--keypair',
+      signer,
+      '--owner',
+      agent.address,
+      '--amount',
+      '50000000',
+      '--decimals',
+      '6',
+    ]);
+    return {
+      mint: token.mint,
+      simulate: true,
+      request: request(agent, recipient, token.mint, '80000000', 'PAY-LOCAL-2'),
+    };
+  });
+  if (a !== 'LIMIT_EXCEEDED' || b !== 'SIMULATION_FAILED') throw new Error('Unexpected outcomes');
+  console.log(out);
 }
 main(process.argv.slice(2)).catch((error) => {
   console.error(error.message);
