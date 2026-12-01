@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guardrail — 신뢰를 넘어, 증명으로.</title>
+  <link rel="preload" href="/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/showcase.css">
+  <script src="/showcase.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/showcase" aria-label="Guardrail 처음으로">
+        <svg viewBox="0 0 32 32" aria-hidden="true" fill="none"><path d="M7 6h13a6 6 0 0 1 6 6v14H13a7 7 0 0 1-7-7V6Z" stroke="currentColor" stroke-width="2"/><path d="m11 16 4 4 7-9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <strong>guardrail<span>.</span></strong>
+      </a>
+      <span class="track">SECURE THE CHAIN <span>03</span></span>
+      <a class="console-link" href="/">감사 콘솔 <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="intro" aria-labelledby="title">
+      <div class="intro-copy">
+        <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span> TRUST, WITH EVIDENCE.</p>
+        <h1 id="title">신뢰를 넘어,<br><em>증명으로.</em></h1>
+        <p class="intro-detail">서명된 판단에도, 확인이 필요하니까.<br>기록과 그 순간의 근거를 다시 살펴봅니다.</p>
+      </div>
+      <div class="sculpture" aria-hidden="true">
+        <div class="sculpture-shadow"></div>
+        <div class="glass glass-back"></div>
+        <div class="glass glass-middle"></div>
+        <div class="glass glass-front">
+          <svg viewBox="0 0 80 80" fill="none"><path d="M20 19h29a12 12 0 0 1 12 12v30H32a13 13 0 0 1-13-13V19Z" stroke="currentColor" stroke-width="2"/><path d="m28 40 9 9 17-23" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <span class="sculpture-caption">NOT JUST SIGNED. VERIFIED.</span>
+      </div>
+    </section>
+
+    <section class="workspace" aria-label="직접 확인하는 독립 감사">
+      <div class="workspace-header">
+        <div class="workspace-label"><span class="live-dot" aria-hidden="true"></span><h2>직접 확인해 보세요</h2></div>
+        <p class="network" id="network" data-state="loading"><span id="network-label">로컬 체인 확인 중</span></p>
+      </div>
+      <nav class="cases" aria-label="검증 사례 선택">
+        <div class="case-list" id="case-list">
+          <button type="button" data-case="rejection" aria-pressed="false" disabled><span class="case-no">01</span><strong>정상 거절</strong></button>
+          <button type="button" data-case="tamper" aria-pressed="false" disabled><span class="case-no">02</span><strong>기록 변조</strong></button>
+          <button type="button" data-case="wrong" aria-pressed="false" disabled><span class="case-no">03</span><strong>정책 불일치</strong></button>
+          <button type="button" data-case="missing" aria-pressed="false" disabled><span class="case-no">04</span><strong>결과 미등록</strong></button>
+          <button type="button" data-case="unavailable" aria-pressed="false" disabled><span class="case-no">05</span><strong>자료 유실</strong></button>
+        </div>
+        <span class="key-hint"><kbd>1</kbd>–<kbd>5</kbd></span>
+      </nav>
+
+      <div class="bench" id="bench" aria-label="선택한 사례의 감사 결과">
+        <article class="verdict" id="verdict" data-tone="neutral" aria-labelledby="verdict-title">
+          <div class="verdict-top"><p class="result-caption">INDEPENDENT AUDIT</p><span class="verdict-tag" id="verdict-tag">준비 중</span></div>
+          <div class="verdict-copy">
+            <h2 id="verdict-title" role="status">검증 준비 중</h2>
+            <p id="verdict-detail" class="verdict-detail">로컬 체인과 시연용 증거를 불러오고 있습니다.</p>
+            <code id="verdict-code" class="verdict-code" hidden></code>
+          </div>
+          <div class="replay" id="replay" hidden>
+            <div class="comparison" role="group" aria-label="기관 서명 판정과 접수 당시 재검증 판정 비교">
+              <div class="comparison-labels" aria-hidden="true"><span>기관 서명</span><span>독립 재검증</span></div>
+              <div class="comparison-values" id="replay-comparison"><strong id="signed-outcome"></strong> <span id="replay-relation"></span> <strong id="recomputed-outcome"></strong></div>
+            </div>
+            <dl class="replay-facts"><div><dt>접수 준비금 − 요청액</dt><dd id="replay-value"></dd></div><div><dt>정책 최소 잔액</dt><dd id="replay-floor"></dd></div></dl>
+          </div>
+        </article>
+      </div>
+
+      <div class="actions">
+        <p>판단은 믿는 대신, <strong>확인하는 것.</strong></p>
+        <div><a id="download" download hidden>증거 JSON <span aria-hidden="true">↓</span></a><button type="button" id="rerun" disabled>다시 검증 <span aria-hidden="true">↗</span></button></div>
+      </div>
+      <details class="chain">
+        <summary><span>어떤 근거로 검증했나요?</span><span class="evidence-duration" id="audit-duration"></span></summary>
+        <div class="chain-content">
+          <ol class="timeline">
+            <li><span class="step-no">01</span><div><span>요청 등록</span><strong id="request-anchor">–</strong></div></li>
+            <li><span class="step-no">02</span><div><span>판정 등록</span><strong id="decision-anchor">–</strong></div></li>
+            <li><span class="step-no">03</span><div><span>감사 기준</span><strong id="audit-anchor">–</strong></div></li>
+          </ol>
+          <div class="chain-foot"><p><span>보관 자료</span><strong id="archive-status">–</strong></p><p><span>체인 최종성</span><strong id="finality-status">–</strong></p></div>
+        </div>
+      </details>
+      <details class="evidence" id="evidence" hidden>
+        <summary>검증 원본 살펴보기</summary>
+        <div class="evidence-content">
+          <dl>
+            <div><dt>요청 ID</dt><dd id="request-id"></dd></div>
+            <div><dt>앵커 컨트랙트</dt><dd id="anchor-address"></dd></div>
+            <div><dt>요청 배치 머클 루트</dt><dd id="request-root"></dd></div>
+            <div><dt>판정 배치 머클 루트</dt><dd id="decision-root"></dd></div>
+            <div><dt>감사 기준 블록 해시</dt><dd id="cutoff-hash"></dd></div>
+          </dl>
+          <pre id="raw-audit" tabindex="0"></pre>
+        </div>
+      </details>
+    </section>
+    <footer class="footer"><span>GUARDRAIL <span class="footer-by">/ TRUST404</span></span><p>온체인 등록 이후를 검증합니다. 등록 전 숨겨진 요청은 범위 밖입니다.</p></footer>
+  </main>
+</body>
+</html>
