@@ -1,29 +1,25 @@
 {
-  "name": "trust404-track3",
+  "name": "trust404",
   "private": true,
   "type": "module",
+  "description": "Solana agent-payment refusal receipts with offline verification",
   "scripts": {
-    "test": "node --test test/unit/*.test.js solana/test/*.test.mjs",
-    "demo": "npm run demo:local",
-    "demo:solana": "node solana/tools/demo.mjs",
-    "test:solana": "node --test solana/test/*.test.mjs",
-    "test:contracts": "forge test",
-    "test:integration": "forge build && node --test test/integration/*.test.js",
-    "evidence": "node src/cli.js",
-    "demo:local": "forge build && node --env-file-if-exists=.env demo/local.js",
-    "demo:aim": "forge build && node demo/aim.js",
-    "check:testnet": "node scripts/check-base-sepolia.js",
-    "check:aomi": "node scripts/check-aomi.js",
-    "operator": "node --env-file-if-exists=.env src/operator/run.js",
-    "audit:serve": "node demo/audit-server.js",
-    "serve": "node --env-file-if-exists=.env demo/portal/server.js"
+    "setup": "npm --prefix solana/chain ci --ignore-scripts",
+    "test": "node --test solana/test/*.test.mjs solana/chain/test/*.test.mjs",
+    "demo": "node solana/tools/demo.mjs",
+    "verify": "node solana/tools/verify.mjs",
+    "verify:demo": "node solana/tools/verify.mjs --demo",
+    "audit": "node solana/tools/audit.mjs",
+    "build:offline": "cd solana && python3 demo/tools/build_offline.py demo-offline.html",
+    "check:offline": "cd solana && python3 demo/tools/check_offline.py demo-offline.html",
+    "test:program": "cargo test --manifest-path solana/chain/Cargo.toml",
+    "build:program": "cargo build-sbf --manifest-path solana/chain/Cargo.toml --tools-version v1.58 --arch v0",
+    "localnet": "node solana/tools/localnet.mjs",
+    "chain": "node solana/chain/cli.mjs",
+    "deploy:devnet": "bash solana/chain/deploy-devnet.sh",
+    "legacy:test": "npm --prefix legacy test"
   },
   "engines": {
     "node": ">=22.22.2"
-  },
-  "dependencies": {
-    "@aomi-labs/client": "0.7.6",
-    "canonicalize": "5.0.0",
-    "viem": "2.56.8"
   }
 }

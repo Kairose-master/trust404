@@ -2,6 +2,8 @@
 name = "trust404-anchor"
 version = "0.1.0"
 edition = "2021"
+# Host tests need a recent stable toolchain; SBF builds use platform-tools v1.58.
+rust-version = "1.87"
 publish = false
 
 [lib]
