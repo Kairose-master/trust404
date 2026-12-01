@@ -2,6 +2,14 @@ import { PublicKey, SystemProgram, TransactionInstruction } from '@solana/web3.j
 
 const U64_MAX = (1n << 64n) - 1n;
 const BATCH_TAG = Buffer.from('T404BAT1');
+const REG_TAG = Buffer.from('T404REG1');
+const UPGRADEABLE_LOADER = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111');
+const LOADERS = [
+  'BPFLoader1111111111111111111111111111111111',
+  'BPFLoader2111111111111111111111111111111111',
+  UPGRADEABLE_LOADER.toBase58(),
+  'LoaderV411111111111111111111111111111111111',
+];
 
 export function batchIdBytes(id) {
   if (typeof id !== 'string' || !/^[1-9][0-9]{0,19}$/.test(id) || BigInt(id) > U64_MAX)
@@ -89,16 +97,82 @@ export function decodeBatch(account, program, publisher, id, responseSlot) {
   return { batchId: id, count, root, slot: slot.toString() };
 }
 
+// The pinned program ID must be an executable account owned by a BPF loader.
+export function checkProgramAccount(account) {
+  if (!account || !account.executable || !LOADERS.includes(account.owner.toBase58()))
+    throw new Error('Pinned program ID is not an executable program account');
+}
+
+export function decodeRegistry(account, program, publisher) {
+  if (!account || account.executable || !account.owner.equals(program))
+    throw new Error('Missing registry account or unexpected owner');
+  const data = Buffer.from(account.data);
+  if (
+    data.length !== 48 ||
+    !data.subarray(0, 8).equals(REG_TAG) ||
+    !data.subarray(8, 40).equals(publisher.toBuffer())
+  )
+    throw new Error('Registry record type, size or publisher mismatch');
+  return data.readBigUInt64LE(40).toString();
+}
+
 export async function readFinalized(connection, program, publisher, id) {
   const address = batchAddress(program, publisher, id);
-  const [genesisHash, response] = await Promise.all([
+  const [genesisHash, programAccount, response] = await Promise.all([
     connection.getGenesisHash(),
+    connection.getAccountInfo(program, 'finalized'),
     connection.getAccountInfoAndContext(address, 'finalized'),
   ]);
+  checkProgramAccount(programAccount);
   const batch = decodeBatch(response.value, program, publisher, id, response.context.slot);
   return {
     context: { genesisHash, programId: program.toBase58(), publisher: publisher.toBase58() },
     commitment: 'finalized',
     ...batch,
+  };
+}
+
+// The registry's last batch ID lets an auditor require a complete batch list and so
+// notice batches the issuer anchored but did not disclose.
+export async function readRegistry(connection, program, publisher) {
+  const [genesisHash, programAccount, response] = await Promise.all([
+    connection.getGenesisHash(),
+    connection.getAccountInfo(program, 'finalized'),
+    connection.getAccountInfoAndContext(publisherAddress(program, publisher), 'finalized'),
+  ]);
+  checkProgramAccount(programAccount);
+  return {
+    context: { genesisHash, programId: program.toBase58(), publisher: publisher.toBase58() },
+    commitment: 'finalized',
+    slot: String(response.context.slot),
+    lastBatchId: decodeRegistry(response.value, program, publisher),
+  };
+}
+
+// Report who can still change the program. A null authority means the deployment is
+// immutable, which the append-only guarantee relies on.
+export async function readProgram(connection, program) {
+  const account = await connection.getAccountInfo(program, 'finalized');
+  checkProgramAccount(account);
+  const loader = account.owner.toBase58();
+  if (!account.owner.equals(UPGRADEABLE_LOADER))
+    return { programId: program.toBase58(), loader, upgradeAuthority: null, immutable: true };
+  const data = Buffer.from(account.data);
+  if (data.length < 36 || data.readUInt32LE(0) !== 2)
+    throw new Error('Unexpected upgradeable program account layout');
+  const programData = new PublicKey(data.subarray(4, 36));
+  const pd = await connection.getAccountInfo(programData, 'finalized');
+  const raw = pd && Buffer.from(pd.data);
+  if (!raw || raw.length < 13 || raw.readUInt32LE(0) !== 3)
+    throw new Error('Unexpected program data account layout');
+  const upgradeAuthority = raw[12] === 1 ? new PublicKey(raw.subarray(13, 45)).toBase58() : null;
+  return {
+    programId: program.toBase58(),
+    loader,
+    programData: programData.toBase58(),
+    upgradeAuthority,
+    // solana-test-validator --bpf-program sets the System Program as authority,
+    // which no one can sign for; treat it like a finalized (null) authority.
+    immutable: upgradeAuthority === null || upgradeAuthority === SystemProgram.programId.toBase58(),
   };
 }
