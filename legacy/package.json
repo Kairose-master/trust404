@@ -1,0 +1,27 @@
+{
+  "name": "trust404-legacy-evm",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/unit/*.test.js",
+    "demo": "npm run demo:local",
+    "test:contracts": "forge test",
+    "test:integration": "forge build && node --test test/integration/*.test.js",
+    "evidence": "node src/cli.js",
+    "demo:local": "forge build && node --env-file-if-exists=.env demo/local.js",
+    "demo:aim": "forge build && node demo/aim.js",
+    "check:testnet": "node scripts/check-base-sepolia.js",
+    "check:aomi": "node scripts/check-aomi.js",
+    "operator": "node --env-file-if-exists=.env src/operator/run.js",
+    "audit:serve": "node demo/audit-server.js",
+    "serve": "node --env-file-if-exists=.env demo/portal/server.js"
+  },
+  "engines": {
+    "node": ">=22.22.2"
+  },
+  "dependencies": {
+    "@aomi-labs/client": "0.7.6",
+    "canonicalize": "5.0.0",
+    "viem": "2.56.8"
+  }
+}
