@@ -1,0 +1,28 @@
+{
+  "source": "auditor-rpc-export",
+  "context": {
+    "genesisHash": "Eiuadneu9uDJ6TGhXF2fUSnogsquFdhxqG6jqGB4L2ZX",
+    "programId": "7HinTb3byVqLMJCxDK2P7zrUBJYzYwyrU1L5si3afUrG",
+    "publisher": "5utLqaSBFMoiACYF4NPMNv57xv5g5nMz9Fpv6ZTRqNFB"
+  },
+  "issuer": "5utLqaSBFMoiACYF4NPMNv57xv5g5nMz9Fpv6ZTRqNFB",
+  "agentKeys": [
+    "3adJ3AXbRC3r9tqnnebHojkGSMTAEgyNM38YfQ4T9Vjx"
+  ],
+  "policyHash": "f0defad0ca03f962018de01391ac1f922fa0876d4d18a575127efb2fb9d1fa96",
+  "batches": [
+    {
+      "batchId": "1",
+      "slot": "511",
+      "count": 1,
+      "root": "aa2affdd374b5aada82b75e9d88df5f925f54046a596c4d0dfe42d523b19de17"
+    },
+    {
+      "batchId": "2",
+      "slot": "545",
+      "count": 1,
+      "root": "ff5caa60de49e05cea93c0ba7e72b41f9223903908e3b645990726eb14aa3391"
+    }
+  ],
+  "lastBatchId": "2"
+}
