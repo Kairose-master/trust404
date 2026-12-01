@@ -1,0 +1,12 @@
+{
+  "context": {
+    "genesisHash": "Eiuadneu9uDJ6TGhXF2fUSnogsquFdhxqG6jqGB4L2ZX",
+    "programId": "7HinTb3byVqLMJCxDK2P7zrUBJYzYwyrU1L5si3afUrG",
+    "publisher": "5utLqaSBFMoiACYF4NPMNv57xv5g5nMz9Fpv6ZTRqNFB"
+  },
+  "commitment": "finalized",
+  "batchId": "2",
+  "count": 1,
+  "root": "ff5caa60de49e05cea93c0ba7e72b41f9223903908e3b645990726eb14aa3391",
+  "slot": "545"
+}

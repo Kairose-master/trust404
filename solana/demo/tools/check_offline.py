@@ -26,9 +26,27 @@ def check(page_path, chromium_path):
                 && document.querySelector('#check-summary').textContent.startsWith(score)""",
                 arg=[verdict, f"{count} / 6"],
             )
+        localnet_verified = """document.querySelector('#asset').textContent === 'TEST' &&
+            document.querySelector('#policy-code').textContent === 'LIMIT_EXCEEDED' &&
+            document.querySelector('#verdict-card').dataset.state === 'verified'"""
+        simulation_verified = """document.querySelector('#policy-code').textContent === 'SIMULATION_FAILED' &&
+            document.querySelector('#payment-fields').textContent.includes('TokenInsufficientFunds') &&
+            !document.querySelector('#policy-attestation').hidden &&
+            document.querySelector('#verdict-card').dataset.state === 'verified'"""
         page.get_by_role("button", name="로컬넷 실측 영수증").click()
-        page.wait_for_function("""document.querySelector('#asset').textContent === 'TEST' &&
-                               document.querySelector('#verdict-card').dataset.state === 'verified'""")
+        page.wait_for_function(localnet_verified)
+        page.get_by_role("button", name="시뮬레이션 실패 영수증").click()
+        page.wait_for_function(simulation_verified)
+        # Each recorded sample must come back with its own profile, and synthetic scenarios with the demo one.
+        page.locator("#scenario").select_option("limit")
+        page.wait_for_function("""document.querySelector('#verdict-title').textContent === '거절 사유 일치'
+            && document.querySelector('#reset-trust').hidden""")
+        page.locator("#scenario").select_option("simulation")
+        page.wait_for_function(simulation_verified)
+        page.get_by_role("button", name="로컬넷 실측 영수증").click()
+        page.wait_for_function(localnet_verified)
+        page.get_by_role("button", name="시뮬레이션 실패 영수증").click()
+        page.wait_for_function(simulation_verified)
         for width in [320, 390, 768, 1280, 1440]:
             page.set_viewport_size({"width": width, "height": 900})
             assert page.evaluate("document.documentElement.scrollWidth") == width, width
@@ -43,4 +61,4 @@ if __name__ == "__main__":
     parser.add_argument("--chromium", help="Installed Chromium or headless shell executable")
     args = parser.parse_args()
     check(args.page, args.chromium)
-    print("All five scenarios passed offline.")
+    print("All seven scenarios passed offline.")

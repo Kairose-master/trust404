@@ -1,0 +1,60 @@
+{
+  "schema": "trust404.solana.payment-refusal.v1",
+  "context": {
+    "genesisHash": "Eiuadneu9uDJ6TGhXF2fUSnogsquFdhxqG6jqGB4L2ZX",
+    "programId": "7HinTb3byVqLMJCxDK2P7zrUBJYzYwyrU1L5si3afUrG",
+    "publisher": "5utLqaSBFMoiACYF4NPMNv57xv5g5nMz9Fpv6ZTRqNFB"
+  },
+  "issuer": "5utLqaSBFMoiACYF4NPMNv57xv5g5nMz9Fpv6ZTRqNFB",
+  "request": {
+    "id": "PAY-LOCAL-2",
+    "agent": "Local agent",
+    "agentKey": "3adJ3AXbRC3r9tqnnebHojkGSMTAEgyNM38YfQ4T9Vjx",
+    "merchant": "Compute supplier",
+    "recipient": "2rCZEAeFPFpUpDvDFHPkAw6eiTGaX1DWDLN9Qaa5W6Ur",
+    "amountMinor": "80000000",
+    "asset": "TEST",
+    "mint": "AdQ8yQsrSvZCSGp7SPwo4T9Kz9L5P1gPHitiQqWoYWFs",
+    "decimals": 6
+  },
+  "policy": {
+    "id": "agent-payments-v1",
+    "asset": "TEST",
+    "mint": "AdQ8yQsrSvZCSGp7SPwo4T9Kz9L5P1gPHitiQqWoYWFs",
+    "decimals": 6,
+    "perPaymentLimitMinor": "100000000",
+    "allowedRecipients": [
+      "2rCZEAeFPFpUpDvDFHPkAw6eiTGaX1DWDLN9Qaa5W6Ur"
+    ]
+  },
+  "decision": {
+    "policyHash": "f0defad0ca03f962018de01391ac1f922fa0876d4d18a575127efb2fb9d1fa96",
+    "requestLeaf": "aa2affdd374b5aada82b75e9d88df5f925f54046a596c4d0dfe42d523b19de17",
+    "reasonCode": "SIMULATION_FAILED",
+    "issuedAt": "2026-12-01T03:55:58Z",
+    "requestRef": {
+      "batchId": "1",
+      "slot": "511",
+      "root": "aa2affdd374b5aada82b75e9d88df5f925f54046a596c4d0dfe42d523b19de17",
+      "index": 0
+    },
+    "simulation": {
+      "slot": "543",
+      "error": "Instruction 1: TokenInsufficientFunds"
+    }
+  },
+  "proofs": {
+    "request": {
+      "batchId": "1",
+      "index": 0,
+      "siblings": []
+    },
+    "decision": {
+      "batchId": "2",
+      "index": 0,
+      "siblings": []
+    }
+  },
+  "requestSignature": "36b9bc86371602d6e4310fd1d472863ecfdca0ac7257fbaeed16d20c7d73761c20ccdfaabff9a2d7e91509a0daccc7a831bb031743134b66ed3ff73dee24a80c",
+  "signature": "ed4bccd97206d81ef5c5fc0ca73a51eaca2b26b94fac7d7a640fc07834d157e5ab70214ca5aad597277322ec800deaf09696806f9b6ed968fdbda1d8f1e85c01"
+}

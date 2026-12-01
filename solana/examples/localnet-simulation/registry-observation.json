@@ -1,0 +1,10 @@
+{
+  "context": {
+    "genesisHash": "Eiuadneu9uDJ6TGhXF2fUSnogsquFdhxqG6jqGB4L2ZX",
+    "programId": "7HinTb3byVqLMJCxDK2P7zrUBJYzYwyrU1L5si3afUrG",
+    "publisher": "5utLqaSBFMoiACYF4NPMNv57xv5g5nMz9Fpv6ZTRqNFB"
+  },
+  "commitment": "finalized",
+  "slot": "546",
+  "lastBatchId": "2"
+}
