@@ -96,7 +96,75 @@ test('gateway and auditor CLI exchange files with external checkpoints and issue
       okObserve = await save('ok-observe', observation(ok.batch, '85'));
     assert.throws(
       () => run('decide', cfg, okDraft, okObserve, issuer.file, '18'),
-      /Policy permits/
+      /permit this request/
+    );
+
+    // Policy passes but the issuer's simulateTransaction run failed.
+    const sim = (extra) => ({
+      kind: 'payment-simulation',
+      genesisHash: context.genesisHash,
+      requestLeaf: ok.batch.root,
+      feePayer: agent.address,
+      slot: '86',
+      ok: false,
+      error: 'Instruction 1: TokenInsufficientFunds',
+      unitsConsumed: 1000,
+      logs: [],
+      ...extra,
+    });
+    const simFile = await save('sim', sim());
+    const refused = run('decide', cfg, okDraft, okObserve, issuer.file, '18', simFile);
+    assert.equal(refused.receipt.decision.reasonCode, 'SIMULATION_FAILED');
+    assert.deepEqual(refused.receipt.decision.simulation, {
+      slot: '86',
+      error: 'Instruction 1: TokenInsufficientFunds',
+    });
+    const simLast = await save('sim-last', observation(refused.batch, '90'));
+    const simProfile = run('profile', cfg, okObserve, simLast);
+    const verdict = await verifyReceipt(refused.receipt, simProfile);
+    assert.equal(verdict.ok, true);
+    assert.equal(verdict.reasonCode, 'SIMULATION_FAILED');
+    assert.equal(verdict.evidence, 'issuer-simulation');
+    const passing = await save('sim-pass', sim({ ok: true, error: null }));
+    assert.throws(
+      () => run('decide', cfg, okDraft, okObserve, issuer.file, '18', passing),
+      /permit this request/
+    );
+    const otherRequest = await save('sim-other', sim({ requestLeaf: draft.batch.root }));
+    assert.throws(
+      () => run('decide', cfg, okDraft, okObserve, issuer.file, '18', otherRequest),
+      /does not match/
+    );
+    // A policy refusal takes precedence over any simulation outcome.
+    const limitSim = await save('sim-limit', sim({ requestLeaf: draft.batch.root }));
+    assert.equal(
+      run('decide', cfg, draftFile, first, issuer.file, '16', limitSim).receipt.decision.reasonCode,
+      'LIMIT_EXCEEDED'
+    );
+
+    // A request in a token the policy does not accept is refused, not rejected as input.
+    const otherMint = await save('other-mint', { ...request, amountMinor: '5', mint: addr() });
+    const wrong = run('request', cfg, otherMint, agent.file, '19');
+    const wrongDraft = await save('wrong-draft', wrong);
+    const wrongObserve = await save('wrong-observe', observation(wrong.batch, '91'));
+    const assetRefusal = run('decide', cfg, wrongDraft, wrongObserve, issuer.file, '20');
+    assert.equal(assetRefusal.receipt.decision.reasonCode, 'ASSET_NOT_ALLOWED');
+    const assetLast = await save('asset-last', observation(assetRefusal.batch, '95'));
+    const assetProfile = run('profile', cfg, wrongObserve, assetLast);
+    assert.equal((await verifyReceipt(assetRefusal.receipt, assetProfile)).reasonCode, 'ASSET_NOT_ALLOWED');
+
+    // The registry's last ID must be covered by the listed batches.
+    const registry = (lastBatchId) =>
+      save('registry', { context, commitment: 'finalized', slot: '99', lastBatchId });
+    assert.throws(() => run('profile', cfg, first, last, '/nonexistent'));
+    assert.throws(
+      () => run('profile', cfg, wrongObserve, assetLast, '_'),
+      /ENOENT|no such file/
+    );
+    const lateRegistry = await registry('21');
+    assert.throws(
+      () => run('profile', cfg, wrongObserve, assetLast, lateRegistry),
+      /does not list/
     );
   } finally {
     await rm(dir, { recursive: true, force: true });

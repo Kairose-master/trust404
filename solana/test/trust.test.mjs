@@ -38,3 +38,33 @@ test('switching and restoring detached checkpoints replays the same receipt', as
   assert.equal((await verifyReceipt({ ...receipt, trust: DEMO_TRUST }, external)).ok, false);
   assert.equal((await verifyReceipt(receipt, DEMO_TRUST)).ok, true);
 });
+
+test('optional decision latency bound and registry completeness are enforced', async () => {
+  const receipt = SCENARIOS.find((s) => s.id === 'limit').receipt;
+  const firstFail = (r) => r.checks.find((c) => c.ok === false)?.id;
+  // Demo anchors are 6 slots apart.
+  assert.equal((await verifyReceipt(receipt, { ...DEMO_TRUST, maxDecisionSlots: '6' })).ok, true);
+  const late = await verifyReceipt(receipt, { ...DEMO_TRUST, maxDecisionSlots: '5' });
+  assert.equal(firstFail(late), 'decision');
+  assert.match(late.checks[4].detail, /지연 상한/);
+  assert(validTrustProfile({ ...DEMO_TRUST, lastBatchId: '2' }));
+  for (const bad of [
+    { lastBatchId: '3' },
+    { lastBatchId: '1' },
+    { lastBatchId: '0' },
+    { maxDecisionSlots: '0' },
+    { maxDecisionSlots: 225 },
+    { extra: true },
+  ])
+    assert.equal(validTrustProfile({ ...DEMO_TRUST, ...bad }), false, JSON.stringify(bad));
+});
+
+test('a simulation refusal must carry simulation evidence and no other refusal may', async () => {
+  const firstFail = (r) => r.checks.find((c) => c.ok === false)?.id;
+  const sim = structuredClone(SCENARIOS.find((s) => s.id === 'false-reason').receipt);
+  sim.decision.reasonCode = 'SIMULATION_FAILED';
+  assert.equal(firstFail(await verifyReceipt(sim, DEMO_TRUST)), 'profile');
+  const limit = structuredClone(SCENARIOS.find((s) => s.id === 'limit').receipt);
+  limit.decision.simulation = { slot: '4202', error: 'x' };
+  assert.equal(firstFail(await verifyReceipt(limit, DEMO_TRUST)), 'profile');
+});
