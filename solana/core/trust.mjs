@@ -21,8 +21,31 @@ function publicKey(value) {
   }
 }
 
+const REQUIRED = ['source', 'context', 'issuer', 'agentKeys', 'policyHash', 'batches'];
+// Optional auditor settings. maxDecisionSlots bounds how late a refusal may be
+// anchored after its request. lastBatchId is the registry's last ID read at the same
+// finalized observation; when present the profile must list every batch 1..lastBatchId.
+const OPTIONAL = ['maxDecisionSlots', 'lastBatchId'];
+// About 90 seconds at 400 ms per slot, matching the original EVM SLA.
+export const DEFAULT_MAX_DECISION_SLOTS = '225';
+
 export function validTrustProfile(profile) {
-  if (!keys(profile, ['source', 'context', 'issuer', 'agentKeys', 'policyHash', 'batches']))
+  if (profile === null || typeof profile !== 'object' || Array.isArray(profile)) return false;
+  const present = Object.keys(profile);
+  if (
+    !REQUIRED.every((name) => Object.hasOwn(profile, name)) ||
+    !present.every((name) => REQUIRED.includes(name) || OPTIONAL.includes(name))
+  )
+    return false;
+  if (
+    Object.hasOwn(profile, 'maxDecisionSlots') &&
+    (!uint64(profile.maxDecisionSlots) || profile.maxDecisionSlots === '0')
+  )
+    return false;
+  if (
+    Object.hasOwn(profile, 'lastBatchId') &&
+    (!uint64(profile.lastBatchId) || profile.lastBatchId === '0')
+  )
     return false;
   if (
     typeof profile.source !== 'string' ||
@@ -60,6 +83,11 @@ export function validTrustProfile(profile) {
     )
       return false;
     batchIds.add(batch.batchId);
+  }
+  if (Object.hasOwn(profile, 'lastBatchId')) {
+    const last = BigInt(profile.lastBatchId);
+    if (BigInt(batchIds.size) !== last) return false;
+    for (const id of batchIds) if (BigInt(id) > last) return false;
   }
   return true;
 }

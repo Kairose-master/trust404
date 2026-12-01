@@ -1,5 +1,4 @@
-import { validTrustProfile } from './trust.mjs';
-import { DEMO_TRUST } from './demo-trust.mjs';
+import { DEFAULT_MAX_DECISION_SLOTS, validTrustProfile } from './trust.mjs';
 import {
   canonical,
   decisionMessage,
@@ -10,6 +9,8 @@ import {
   keyBytes,
   leaf,
   objectDigest,
+  REFUSAL_REASONS,
+  SIMULATION_REASON,
   requestMessage,
   requestRecord,
   signedBytes,
@@ -78,6 +79,20 @@ export function validPolicy(p) {
     p.decimals <= 18
   );
 }
+// The issuer's simulateTransaction outcome as recorded in a SIMULATION_FAILED decision.
+export function validSimulation(s) {
+  return shape(s, 'slot error') && uint(s.slot) && label(s.error);
+}
+// A SIMULATION_FAILED refusal must carry the issuer's simulateTransaction outcome;
+// every other refusal must not.
+function validDecisionShape(d) {
+  const base = 'requestLeaf policyHash requestRef issuedAt reasonCode';
+  if (d?.reasonCode === SIMULATION_REASON)
+    return (
+      shape(d, base + ' simulation') && validSimulation(d.simulation)
+    );
+  return shape(d, base);
+}
 function validReceipt(r) {
   if (
     !shape(r, 'schema context issuer request requestSignature policy decision signature proofs') ||
@@ -91,7 +106,7 @@ function validReceipt(r) {
     key(r.issuer) &&
     validRequest(q) &&
     validPolicy(p) &&
-    shape(d, 'requestLeaf policyHash requestRef issuedAt reasonCode') &&
+    validDecisionShape(d) &&
     hash(d.requestLeaf) &&
     hash(d.policyHash) &&
     shape(d.requestRef, 'batchId slot root index') &&
@@ -102,7 +117,7 @@ function validReceipt(r) {
     typeof d.issuedAt === 'string' &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(d.issuedAt) &&
     Number.isFinite(Date.parse(d.issuedAt)) &&
-    ['LIMIT_EXCEEDED', 'MERCHANT_NOT_ALLOWED'].includes(d.reasonCode) &&
+    REFUSAL_REASONS.includes(d.reasonCode) &&
     sig(r.requestSignature) &&
     sig(r.signature) &&
     shape(r.proofs, 'request decision') &&
@@ -114,8 +129,9 @@ async function verifySig(pubkey, purpose, msg, signature) {
   const pub = await crypto.subtle.importKey('raw', keyBytes(pubkey), 'Ed25519', false, ['verify']);
   return crypto.subtle.verify('Ed25519', pub, fromHex(signature), signedBytes(purpose, msg));
 }
-// The caller selects the trust profile independently of the imported receipt.
-export async function verifyReceipt(r, trust = DEMO_TRUST) {
+// The caller must select the trust profile independently of the imported receipt.
+// There is deliberately no default: a receipt can never vouch for its own anchors.
+export async function verifyReceipt(r, trust) {
   const checks = labels.map(([id, label]) => ({
     id,
     label,
@@ -127,6 +143,10 @@ export async function verifyReceipt(r, trust = DEMO_TRUST) {
     Object.assign(checks[i], { ok: Boolean(ok), detail });
     return Boolean(ok);
   };
+  if (trust === undefined || trust === null) {
+    check(0, false, '신뢰 프로필을 명시적으로 지정해야 합니다.');
+    return result;
+  }
   if (!validTrustProfile(trust)) {
     check(0, false, '신뢰 프로필에 유효한 공개키와 배치 체크포인트가 필요합니다.');
     return result;
@@ -141,10 +161,7 @@ export async function verifyReceipt(r, trust = DEMO_TRUST) {
     r.issuer === trust.issuer &&
     trust.agentKeys.includes(q.agentKey) &&
     d.policyHash === trust.policyHash &&
-    (await objectDigest(p)) === trust.policyHash &&
-    q.mint === p.mint &&
-    q.asset === p.asset &&
-    q.decimals === p.decimals;
+    (await objectDigest(p)) === trust.policyHash;
   if (
     !check(
       0,
@@ -214,17 +231,51 @@ export async function verifyReceipt(r, trust = DEMO_TRUST) {
     )
   )
     return result;
+  // Only an own, validated field may relax the bound; never an inherited one.
+  const maxDelay = BigInt(
+    Object.hasOwn(trust, 'maxDecisionSlots') ? trust.maxDecisionSlots : DEFAULT_MAX_DECISION_SLOTS
+  );
+  const delay = BigInt(b.slot) - BigInt(a.slot);
+  if (
+    !check(
+      4,
+      delay <= maxDelay,
+      delay <= maxDelay
+        ? `배치 #${b.batchId} · 리프 ${dec.index + 1}/${b.count} · 요청 후 ${delay}슬롯(상한 ${maxDelay}) 안에 앵커링됐습니다.`
+        : `판단이 요청 후 ${delay}슬롯 뒤에 앵커링돼 지연 상한 ${maxDelay}슬롯을 넘었습니다.`
+    )
+  )
+    return result;
   const expected = evaluate(q, p);
   const reasons = {
+    ASSET_NOT_ALLOWED: '허용되지 않은 결제 자산',
     LIMIT_EXCEEDED: '1회 한도 초과',
     MERCHANT_NOT_ALLOWED: '허용되지 않은 수취 계정',
+    SIMULATION_FAILED: '결제 시뮬레이션 실패',
     APPROVED: '결제 허용',
   };
+  if (expected === 'APPROVED' && d.reasonCode === SIMULATION_REASON) {
+    // Policy passes, so the only admissible refusal is the issuer's attested
+    // simulateTransaction failure, observed between the two anchors.
+    const s = BigInt(d.simulation.slot);
+    const inWindow = s >= BigInt(a.slot) && s <= BigInt(b.slot);
+    result.ok = check(
+      5,
+      inWindow,
+      inWindow
+        ? `정책은 통과했고, 발행자가 슬롯 ${s}의 결제 시뮬레이션 실패(${d.simulation.error})를 서명했습니다. 시뮬레이션 결과는 발행자 증언이며 오프라인으로 재현할 수 없습니다.`
+        : `시뮬레이션 슬롯 ${s}이 요청·판단 앵커 구간(${a.slot}–${b.slot}) 밖입니다.`
+    );
+    result.reasonCode = d.reasonCode;
+    result.evidence = 'issuer-simulation';
+    return result;
+  }
   result.ok = check(
     5,
     expected === d.reasonCode,
     `정책 판정은 ‘${reasons[expected]}’, 영수증 기록은 ‘${reasons[d.reasonCode]}’입니다.`
   );
   result.reasonCode = expected;
+  result.evidence = 'policy-replay';
   return result;
 }

@@ -144,7 +144,21 @@ export async function included(hash, index, count, siblings, root) {
   }
   return hash === root;
 }
+// Policy rules, in precedence order. Every rule is a pure function of the signed
+// request and the pinned policy, so an offline verifier can replay it exactly.
+export const POLICY_REASONS = ['ASSET_NOT_ALLOWED', 'MERCHANT_NOT_ALLOWED', 'LIMIT_EXCEEDED'];
+// Issued only when every policy rule passes but the issuer's pre-payment
+// simulateTransaction run failed. The simulation outcome is issuer-attested evidence
+// bound by the issuer signature; it is not independently replayable offline.
+export const SIMULATION_REASON = 'SIMULATION_FAILED';
+export const REFUSAL_REASONS = [...POLICY_REASONS, SIMULATION_REASON];
 export function evaluate(request, policy) {
+  if (
+    request.mint !== policy.mint ||
+    request.asset !== policy.asset ||
+    request.decimals !== policy.decimals
+  )
+    return 'ASSET_NOT_ALLOWED';
   if (!policy.allowedRecipients.includes(request.recipient)) return 'MERCHANT_NOT_ALLOWED';
   if (BigInt(request.amountMinor) > BigInt(policy.perPaymentLimitMinor)) return 'LIMIT_EXCEEDED';
   return 'APPROVED';
